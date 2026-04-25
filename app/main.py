@@ -47,7 +47,7 @@ HEADERS = {
     "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
 }
 
-TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()  # TMDB v3 API key
+TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
 
 TOPIC_IMAGES = {
     "afisha": "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?q=80&w=1200&auto=format&fit=crop",
@@ -218,6 +218,86 @@ def is_hard_excluded(text: str) -> bool:
     return any(k in t for k in HARD_EXCLUDE_KEYWORDS)
 
 
+# ----------------------- MOSCOW FILTERS -----------------------
+
+MOSCOW_KEYWORDS = [
+    "москва", "москве", "москвы", "московский", "московская", "московские",
+    "мск", "msk", "moscow",
+
+    # Центральные районы / зоны
+    "садовое кольцо", "патриаршие", "патрики", "покровка", "чистые пруды",
+    "хамовники", "арбат", "тверская", "никитская", "пятницкая",
+    "остоженка", "пречистенка", "малая бронная", "большая бронная",
+    "петровка", "кузнецкий мост", "лубянка", "сретенка", "бауманская",
+    "китай-город", "цветной", "белорусская", "дмитровская",
+    "трехгорка", "трёхгорка", "красный октябрь",
+
+    # Городские точки
+    "вднх", "парк горького", "зарядье", "депо", "флакон",
+    "хлебозавод", "винзавод", "даниловский", "гум", "цум",
+    "цдм", "дизайн-завод", "музей москвы", "аэропорт",
+    "павелецкая", "курская", "таганская", "новослободская",
+    "менделеевская", "маяковская", "пушкинская", "охотный ряд",
+]
+
+NON_MOSCOW_KEYWORDS = [
+    "калуга", "калуге", "калуги", "калужский",
+
+    "санкт-петербург", "петербург", "питере", "питер", "спб", "spb",
+    "ленинградская область",
+
+    "казань", "казани", "татарстан",
+    "нижний новгород", "нижнем новгороде",
+    "сочи", "адлер", "красная поляна",
+    "екатеринбург", "новосибирск", "краснодар", "ростов", "самара",
+    "воронеж", "ярославль", "тверь", "тула", "рязань", "владимир",
+    "саратов", "пермь", "уфа", "челябинск", "омск", "красноярск",
+    "владивосток", "калининград", "иркутск", "томск", "тюмень",
+    "нальчик", "махачкала", "грозный", "псков", "великий новгород",
+]
+
+
+def has_non_moscow_city(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in NON_MOSCOW_KEYWORDS)
+
+
+def has_moscow_context(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in MOSCOW_KEYWORDS)
+
+
+def is_moscow_relevant(text: str, *, strict: bool = True) -> bool:
+    """
+    strict=True:
+      - если явно указан другой город — отсекаем;
+      - если нет московского контекста — отсекаем.
+
+    strict=False:
+      - если явно указан другой город — отсекаем;
+      - если московского контекста нет, но источник потенциально московский — пропускаем.
+    """
+    t = (text or "").lower()
+
+    if has_non_moscow_city(t):
+        return False
+
+    if has_moscow_context(t):
+        return True
+
+    moscow_url_markers = [
+        "/msk/",
+        "restoclub.ru/msk",
+        "afisha.ru/msk",
+        "kudago.com/msk",
+    ]
+
+    if any(marker in t for marker in moscow_url_markers):
+        return True
+
+    return not strict
+
+
 # ----------------------- TELEGRAM PARSING -----------------------
 
 def parse_tg_list(html_text: str, base_url: str) -> List[Dict[str, Any]]:
@@ -318,12 +398,14 @@ async def collect_links_from_sites(
                 if not title or len(title) < 12:
                     continue
 
-                if not keep_func(title):
-                    continue
-
                 href = normalize_url(url, href)
 
                 if not href.startswith(("http://", "https://")):
+                    continue
+
+                filter_text = f"{title} {href}"
+
+                if not keep_func(filter_text):
                     continue
 
                 items.append({
@@ -343,6 +425,9 @@ def _is_allowed_event(title: str, description: str = "", place: str = "") -> boo
     t = f"{title} {description} {place}".lower()
 
     if is_hard_excluded(t):
+        return False
+
+    if not is_moscow_relevant(t, strict=False):
         return False
 
     deny = [
@@ -378,7 +463,7 @@ def _is_allowed_event(title: str, description: str = "", place: str = "") -> boo
 async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
 
-    # 1) KudaGo API
+    # 1) KudaGo API — сразу Москва
     try:
         today = now_ts()
         month = int((datetime.now(MSK_TZ) + timedelta(days=30)).timestamp())
@@ -401,11 +486,14 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
                 title = (e.get("title") or "").strip()
                 description = (e.get("description") or "").strip()
                 place = (e.get("place") or {}).get("title") or ""
+                site_url = e.get("site_url") or ""
 
                 if not title:
                     continue
 
-                if not _is_allowed_event(title, description, place):
+                filter_text = f"{title} {description} {place} {site_url} москва"
+
+                if not _is_allowed_event(filter_text):
                     continue
 
                 date_str = ""
@@ -427,14 +515,14 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
                 items.append({
                     "title": short(title, 120),
                     "summary": short(summary, 240),
-                    "url": e.get("site_url") or "",
+                    "url": site_url,
                     "image": img,
                     "_src": "kudago",
                 })
     except Exception:
         pass
 
-    # 2) Afisha.ru
+    # 2) Afisha.ru — московский раздел
     try:
         site_items = await collect_links_from_sites(
             sites=["https://www.afisha.ru/msk/"],
@@ -449,7 +537,11 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
     try:
         tg = await get_telegram_news(AFISHA_TELEGRAM, limit_per_channel=4, total_limit=15)
         for it in tg:
-            text = f"{it.get('title') or ''} {it.get('summary') or ''}"
+            text = f"{it.get('title') or ''} {it.get('summary') or ''} {it.get('url') or ''}"
+
+            if not is_moscow_relevant(text, strict=False):
+                continue
+
             if not _is_allowed_event(text):
                 continue
 
@@ -477,6 +569,9 @@ def _restaurant_keep(text: str) -> bool:
     if is_hard_excluded(t):
         return False
 
+    if not is_moscow_relevant(t, strict=True):
+        return False
+
     allow = [
         "открылся", "открылась", "открылось", "открыли",
         "новый ресторан", "новое кафе", "новая кофейня",
@@ -486,6 +581,8 @@ def _restaurant_keep(text: str) -> bool:
         "пиццерия", "винный бар", "коктейльный бар",
         "кофейня", "ресторан", "кафе", "бар", "бистро",
         "куда идти есть", "где есть", "ресторанная новость",
+        "открытия месяца", "новые открытия", "новые места",
+        "рестораны москвы", "кафе москвы", "бары москвы",
     ]
 
     deny = [
@@ -504,18 +601,17 @@ def _restaurant_keep(text: str) -> bool:
 async def get_restaurants(limit: int = 10) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
 
+    # Только московские разделы, чтобы не тянуть регионы.
     sites = [
         "https://www.restoclub.ru/msk/search/novye-restorany-kafe-i-bary-v-moskve",
         "https://www.afisha.ru/msk/restaurants/",
-        "https://daily.afisha.ru/eating/",
-        "https://bg.ru/bg/food/food-news",
     ]
 
     try:
         site_items = await collect_links_from_sites(
             sites=sites,
             keep_func=_restaurant_keep,
-            summary="Новое место / ресторанная новость",
+            summary="Новое место / ресторанная новость Москвы",
             max_links_per_site=180,
         )
         items.extend(site_items)
@@ -530,7 +626,7 @@ async def get_restaurants(limit: int = 10) -> List[Dict[str, Any]]:
         )
 
         for it in tg:
-            text = f"{it.get('title') or ''} {it.get('summary') or ''}"
+            text = f"{it.get('title') or ''} {it.get('summary') or ''} {it.get('url') or ''}"
 
             if not _restaurant_keep(text):
                 continue
@@ -559,6 +655,9 @@ def _city_life_keep(text: str) -> bool:
     if is_hard_excluded(t):
         return False
 
+    if not is_moscow_relevant(t, strict=True):
+        return False
+
     allow = [
         "открылся парк", "открылась площадка", "открылось пространство",
         "новое пространство", "городской маршрут", "пешеходный маршрут",
@@ -567,6 +666,9 @@ def _city_life_keep(text: str) -> bool:
         "куда сходить", "выходные в москве", "московские выходные",
         "летний кинотеатр", "каток", "ярмарка", "маркет",
         "городской фестиваль", "фестиваль в москве",
+        "новое место", "городское пространство",
+        "москва открыла", "в москве открыли", "в москве появился",
+        "в москве запустили",
     ]
 
     deny = [
@@ -587,9 +689,7 @@ async def get_city_life(limit: int = 10) -> List[Dict[str, Any]]:
 
     sites = [
         "https://www.mos.ru/news/",
-        "https://www.the-village.ru/city",
-        "https://daily.afisha.ru/cities/",
-        "https://bg.ru/bg/city",
+        "https://www.afisha.ru/msk/",
     ]
 
     try:
@@ -611,7 +711,7 @@ async def get_city_life(limit: int = 10) -> List[Dict[str, Any]]:
         )
 
         for it in tg:
-            text = f"{it.get('title') or ''} {it.get('summary') or ''}"
+            text = f"{it.get('title') or ''} {it.get('summary') or ''} {it.get('url') or ''}"
 
             if not _city_life_keep(text):
                 continue
@@ -703,7 +803,6 @@ async def get_ai_news(limit: int = 10) -> List[Dict[str, Any]]:
     except Exception:
         pass
 
-    # Если русскоязычных источников мало — добираем англоязычными.
     if len(items) < limit:
         try:
             en_items = await collect_links_from_sites(
@@ -1040,12 +1139,12 @@ INDEX_HTML = f"""
 
     <div class="card" onclick="openTopic('restaurants')">
       <img class="thumb" src="{TOPIC_IMAGES['restaurants']}" alt="">
-      <div class="title">Кафе и рестораны</div>
+      <div class="title">Кафе и рестораны Москвы</div>
     </div>
 
     <div class="card" onclick="openTopic('city_life')">
       <img class="thumb" src="{TOPIC_IMAGES['city_life']}" alt="">
-      <div class="title">City life</div>
+      <div class="title">City life Москвы</div>
     </div>
 
     <div class="card" onclick="openTopic('series')">
