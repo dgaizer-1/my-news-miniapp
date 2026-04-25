@@ -12,14 +12,14 @@ else
 fi
 
 # 2) Убиваем старые процессы
-pkill -f "python .*bot.py" 2>/dev/null || true
-pkill -f "uvicorn"         2>/dev/null || true
-pkill -f "ngrok http 8000" 2>/dev/null || true
-pkill -f "getUpdates"      2>/dev/null || true
+pkill -f "python .*app/bot.py" 2>/dev/null || true
+pkill -f "uvicorn"             2>/dev/null || true
+pkill -f "ngrok http 8000"     2>/dev/null || true
+pkill -f "getUpdates"          2>/dev/null || true
 
-# 3) Стартуем uvicorn в фоне
+# 3) Стартуем uvicorn в фоне (наш ASGI — app.main:app)
 echo "▶️  Запускаю uvicorn на 8000…"
-uvicorn main:app --port 8000 --reload > /tmp/uvicorn.log 2>&1 &
+uvicorn app.main:app --port 8000 --reload > /tmp/uvicorn.log 2>&1 &
 UV_PID=$!
 sleep 1
 
@@ -29,22 +29,28 @@ ngrok http 8000 > /tmp/ngrok.log 2>&1 &
 NGROK_PID=$!
 sleep 2
 
-NEW_URL="$(curl -s http://127.0.0.1:4040/api/tunnels | grep -o 'https://[0-9a-z.-]*ngrok-free.app' | head -n1 || true)"
+# иногда домен у ngrok другой — оставляем более общий паттерн
+NEW_URL="$(curl -s http://127.0.0.1:4040/api/tunnels \
+  | grep -oE 'https://[0-9a-z.-]*ngrok[^"]*' \
+  | head -n1 || true)"
+
 if [ -z "${NEW_URL:-}" ]; then
   echo "❌ Не смог получить публичный URL от ngrok. Проверь /tmp/ngrok.log"
   exit 1
 fi
 echo "🌐 NGROK_URL: $NEW_URL"
 
-# 5) Обновляем WEBAPP_URL в .env (macOS и Linux вариант)
+# 5) Обновляем/добавляем WEBAPP_URL в .env (под macOS и Linux)
 if sed --version >/dev/null 2>&1; then
   sed -i "s|^WEBAPP_URL=.*|WEBAPP_URL=$NEW_URL|" .env || echo "WEBAPP_URL=$NEW_URL" >> .env
 else
   /usr/bin/sed -i '' "s|^WEBAPP_URL=.*|WEBAPP_URL=$NEW_URL|" .env || echo "WEBAPP_URL=$NEW_URL" >> .env
 fi
 
-# 6) Подгружаем токен/URL из .env
-export $(grep -E '^(BOT_TOKEN|WEBAPP_URL)=' .env | xargs)
+# 6) Подгружаем переменные из .env (надёжнее, чем grep|xargs)
+set -a
+. ./.env
+set +a
 
 # 7) Сбрасываем вебхук и чистим очередь апдейтов
 curl -s "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook?drop_pending_updates=true" >/dev/null || true
@@ -56,4 +62,4 @@ echo "▶️  Запускаю бота…"
 cleanup() { kill "$NGROK_PID" "$UV_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 
-python bot.py
+python app/bot.py

@@ -6,7 +6,8 @@ import time
 import html
 import random
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Callable
+from urllib.parse import urlparse, urljoin, quote_plus
 
 import httpx
 from bs4 import BeautifulSoup
@@ -21,22 +22,21 @@ try:
 except Exception:
     pass
 
+
+# ----------------------- BASIC SETTINGS -----------------------
+
 APP_TITLE = "Моя подборка"
 MSK_TZ = timezone(timedelta(hours=3))
-# ВРЕМЯ ЖИЗНИ КЭША ДЛЯ КАЖДОЙ ТЕМЫ
 DEFAULT_TTL = 15 * 60  # 15 минут по умолчанию
 
 TOPIC_TTL = {
-    "afisha": 2 * 60 * 60,   # 2 часа
-    "series": 24 * 60 * 60,  # 24 часа
-    "movies": 24 * 60 * 60,  # 24 часа
-    "agro":   2 * 60 * 60,   # 2 часа
-    "svo":    10 * 60,       # 10 минут
-    "ai":     60 * 60,       # 1 час
+    "afisha": 60 * 60,              # 1 час
+    "restaurants": 6 * 60 * 60,    # 6 часов
+    "city_life": 2 * 60 * 60,      # 2 часа
+    "series": 12 * 60 * 60,        # 12 часов
+    "movies": 12 * 60 * 60,        # 12 часов
+    "ai": 30 * 60,                 # 30 минут
 }
-
-def get_ttl(topic: str) -> int:
-    return TOPIC_TTL.get(topic, DEFAULT_TTL)
 
 HEADERS = {
     "User-Agent": (
@@ -49,64 +49,127 @@ HEADERS = {
 
 TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()  # TMDB v3 API key
 
-# Фиксированные картинки тем (одна на тему)
 TOPIC_IMAGES = {
-    "afisha": "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?q=80&w=1200&auto=format&fit=crop",
-    "series": "https://images.unsplash.com/photo-1585951237318-9ea5e175b891?q=80&w=1200&auto=format&fit=crop",
+    "afisha": "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?q=80&w=1200&auto=format&fit=crop",
+    "restaurants": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?q=80&w=1200&auto=format&fit=crop",
+    "city_life": "https://images.unsplash.com/photo-1519501025264-65ba15a82390?q=80&w=1200&auto=format&fit=crop",
+    "series": "https://images.unsplash.com/photo-1522869635100-9f4c5e86aa37?q=80&w=1200&auto=format&fit=crop",
     "movies": "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=1200&auto=format&fit=crop",
-    "agro": "https://images.unsplash.com/photo-1464226184884-fa280b87c399?q=80&w=1200&auto=format&fit=crop",
-    "svo": "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?q=80&w=1200&auto=format&fit=crop",  # нейтральный пейзаж
-    "ai": "https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=1200&auto=format&fit=crop",
+    "ai": "https://images.unsplash.com/photo-1677442136019-21780ecad995?q=80&w=1200&auto=format&fit=crop",
 }
 
-# Telegram-каналы (без @ / t.me/)
-SVO_TELEGRAM = ["bloodysx", "bbbreaking", "Alexey_Pivo_varov", "mash"]
-AFISHA_TELEGRAM = ["sysoevfm", "instafoodpassion"]
-AGRO_TELEGRAM = ["svoe_fermerstvo", "agro_nomika", "agroinvestor", "mcxae", "mcx_ru"]
+# Telegram-каналы без @ / t.me/
+AFISHA_TELEGRAM = [
+    "sysoevfm",
+    "instafoodpassion",
+]
 
-# Кэш в памяти
+RESTAURANTS_TELEGRAM = [
+    "sysoevfm",
+    "instafoodpassion",
+    "tastyfoodmsk",
+    "tvoya_moscow",
+    "restinmsk",
+    "barinmsk",
+]
+
+CITY_LIFE_TELEGRAM = [
+    "tvoya_moscow",
+]
+
 CACHE: Dict[str, Dict[str, Any]] = {}
 
 app = FastAPI(title=APP_TITLE)
-
 app.mount("/static", StaticFiles(directory="static"), name="static")
-# Убираем браузерное предупреждение ngrok
+
+
+# ----------------------- MIDDLEWARE / HEALTH -----------------------
+
 @app.middleware("http")
 async def add_skip_warning_header(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["ngrok-skip-browser-warning"] = "true"
     return resp
 
-# Простой healthcheck (для curl)
+
 @app.get("/health", response_class=PlainTextResponse)
 async def health() -> PlainTextResponse:
     return PlainTextResponse("ok")
 
+
+# ----------------------- COMMON HELPERS -----------------------
+
 def now_ts() -> int:
     return int(time.time())
+
+
+def get_ttl(topic: str) -> int:
+    return TOPIC_TTL.get(topic, DEFAULT_TTL)
 
 
 def cache_get(topic: str) -> List[Dict[str, Any]] | None:
     rec = CACHE.get(topic)
     if not rec:
         return None
+
     ttl = rec.get("ttl") or get_ttl(topic)
     ts = rec.get("ts", 0)
+
     if now_ts() - ts > ttl:
         return None
+
     return rec.get("items") or None
 
 
-def cache_set(topic: str, items: List[Dict[str, Any]]):
+def cache_set(topic: str, items: List[Dict[str, Any]]) -> None:
     CACHE[topic] = {
         "ts": now_ts(),
         "ttl": get_ttl(topic),
         "items": items,
     }
 
+
 def short(txt: str, limit: int = 240) -> str:
     t = " ".join((txt or "").split())
     return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+
+def _daily_seed(salt: str = "") -> str:
+    return f"{datetime.now(MSK_TZ):%Y-%m-%d}-{salt}"
+
+
+def shuffle_daily(items: List[Dict[str, Any]], salt: str) -> List[Dict[str, Any]]:
+    random.Random(_daily_seed(salt)).shuffle(items)
+    return items
+
+
+def normalize_url(base_url: str, href: str) -> str:
+    href = (href or "").strip()
+
+    if href.startswith("/"):
+        parsed = urlparse(base_url)
+        return urljoin(f"{parsed.scheme}://{parsed.netloc}", href)
+
+    return href
+
+
+def _dedupe_by_url_title(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen: set[tuple[str, str]] = set()
+    out: List[Dict[str, Any]] = []
+
+    for it in items:
+        url = (it.get("url") or "").split("?")[0].rstrip("/").lower()
+        title = (it.get("title") or "").strip().lower()
+        key = (url, title)
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+        out.append(it)
+
+    return out
+
 
 async def fetch_json(client: httpx.AsyncClient, url: str, **params) -> Dict[str, Any] | None:
     try:
@@ -115,7 +178,9 @@ async def fetch_json(client: httpx.AsyncClient, url: str, **params) -> Dict[str,
             return r.json()
     except Exception:
         pass
+
     return None
+
 
 async def fetch_html(client: httpx.AsyncClient, url: str) -> str | None:
     try:
@@ -124,363 +189,201 @@ async def fetch_html(client: httpx.AsyncClient, url: str) -> str | None:
             return r.text
     except Exception:
         pass
+
     return None
+
+
+# ----------------------- HARD FILTERS -----------------------
+
+HARD_EXCLUDE_KEYWORDS = [
+    # СВО / война / политика
+    "сво", "спецоперац", "лбс", "фронт", "минобороны", "всу", "зсу",
+    "мобилизац", "обстрел", "артиллер", "пво", "бпла", "дрон-камикадзе",
+    "ракета", "танк", "боеприпас", "удар по", "путин", "зеленский",
+    "депутат", "госдума", "выборы", "санкции",
+
+    # Финансы / инвестиции / бизнес-шум
+    "ipo", "дивиденды", "акции", "облигации", "биржа", "трейдинг",
+    "капитализация", "ebitda", "m&a", "слияние", "поглощение",
+    "венчурный раунд", "привлекла инвестиции", "привлек инвестиции",
+    "оценка компании", "инвесторы", "стартап привлек",
+
+    # Крипта
+    "биткоин", "bitcoin", "криптовалюта", "крипта", "токен", "airdrop",
+]
+
+
+def is_hard_excluded(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in HARD_EXCLUDE_KEYWORDS)
+
+
+# ----------------------- TELEGRAM PARSING -----------------------
 
 def parse_tg_list(html_text: str, base_url: str) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
+
     if not html_text:
         return out
+
     soup = BeautifulSoup(html_text, "html.parser")
     wraps = soup.select(".tgme_widget_message_wrap")
+
     for w in wraps:
         txt_tag = w.select_one(".tgme_widget_message_text")
         text = txt_tag.get_text(" ", strip=True) if txt_tag else ""
+
         if not text:
             continue
+
         ts = 0
-        t_tag = w.select_one("time")
-        if t_tag and t_tag.has_attr("datetime"):
+        time_tag = w.select_one("time")
+        if time_tag and time_tag.has_attr("datetime"):
             try:
-                dt = datetime.fromisoformat(t_tag["datetime"].replace("Z", "+00:00"))
+                dt = datetime.fromisoformat(time_tag["datetime"].replace("Z", "+00:00"))
                 ts = int(dt.timestamp())
             except Exception:
                 ts = 0
+
         link = base_url
         a_tag = txt_tag.select_one("a[href]") if txt_tag else None
         if a_tag and a_tag["href"].startswith(("http://", "https://")):
             link = a_tag["href"]
+
         img = ""
-        p = w.select_one("a.tgme_widget_message_photo_wrap, a.tgme_widget_message_video_thumb")
-        if p and p.has_attr("style"):
-            st = p["style"]
-            if "url(" in st:
-                start = st.find("url(") + 4
-                end = st.find(")", start)
-                candidate = st[start:end].strip("'\"")
+        photo = w.select_one("a.tgme_widget_message_photo_wrap, a.tgme_widget_message_video_thumb")
+        if photo and photo.has_attr("style"):
+            style = photo["style"]
+            if "url(" in style:
+                start = style.find("url(") + 4
+                end = style.find(")", start)
+                candidate = style[start:end].strip("'\"")
                 if candidate.startswith("http"):
                     img = candidate
+
         out.append({
             "title": short(text, 120),
             "summary": short(text, 320),
             "url": link,
             "image": img,
-            "ts": ts
+            "ts": ts,
         })
+
     return out
 
-async def get_telegram_news(channels: List[str], limit_per_channel: int = 4, total_limit: int = 10) -> List[Dict[str, Any]]:
+
+async def get_telegram_news(
+    channels: List[str],
+    limit_per_channel: int = 4,
+    total_limit: int = 10,
+) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
-    async with httpx.AsyncClient(follow_redirects=True) as client:
+
+    async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
         for ch in channels:
             page = await fetch_html(client, f"https://t.me/s/{ch}")
             parsed = parse_tg_list(page or "", f"https://t.me/{ch}")
-            if parsed:
-                items.extend(parsed[:limit_per_channel])
+            items.extend(parsed[:limit_per_channel])
+
     items.sort(key=lambda x: x.get("ts", 0), reverse=True)
+
     for it in items:
         it.pop("ts", None)
+
     return items[:total_limit]
 
 
-def _daily_seed(salt: str = "") -> str:
-    # детерминированная соль на текущий день (MSK)
-    return f"{datetime.now(MSK_TZ):%Y-%m-%d}-{salt}"
+# ----------------------- SITE LINK COLLECTOR -----------------------
+
+async def collect_links_from_sites(
+    sites: List[str],
+    keep_func: Callable[[str], bool],
+    summary: str = "",
+    max_links_per_site: int = 180,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+
+    async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
+        for url in sites:
+            html_text = await fetch_html(client, url)
+            if not html_text:
+                continue
+
+            soup = BeautifulSoup(html_text, "html.parser")
+
+            for a in soup.select("a[href]")[:max_links_per_site]:
+                title = a.get_text(" ", strip=True)
+                href = a.get("href") or ""
+
+                if not title or len(title) < 12:
+                    continue
+
+                if not keep_func(title):
+                    continue
+
+                href = normalize_url(url, href)
+
+                if not href.startswith(("http://", "https://")):
+                    continue
+
+                items.append({
+                    "title": short(title, 120),
+                    "summary": summary,
+                    "url": href,
+                    "image": "",
+                    "_src": "site",
+                })
+
+    return items
 
 
-def _is_allowed_event(title: str) -> bool:
-    """Фильтруем афишу:
-       - оставляем выставки/концерты/театр/фестивали и т.п.
-       - кино/фильмы оставляем только если упомянута 'премьера'
-    """
-    t = (title or "").lower()
+# ----------------------- AFISHA -----------------------
+
+def _is_allowed_event(title: str, description: str = "", place: str = "") -> bool:
+    t = f"{title} {description} {place}".lower()
+
+    if is_hard_excluded(t):
+        return False
+
+    deny = [
+        "бизнес-завтрак", "форум", "конференция", "инвестиции",
+        "недвижимость", "вебинар", "для предпринимателей",
+        "карьерный", "вакансии", "маркетинг", "продажи",
+        "курс по продажам", "тендер",
+    ]
+
+    if any(k in t for k in deny):
+        return False
 
     allowed_any = [
         "выставка", "экспозиция", "вернисаж",
         "концерт", "фестиваль", "джаз", "рок", "оркестр", "симфонический",
         "спектакль", "театр", "перформанс", "опера", "балет",
         "ярмарка", "маркет", "экскурсия",
-        "лекция", "мастер-класс", "воркшоп", "презентация",
-        "stand-up", "стендап", "open mic", "опен майк"
+        "лекция", "мастер-класс", "воркшоп", "паблик-ток",
+        "стендап", "stand-up", "open mic", "опен майк",
+        "иммерсив", "вечеринка", "диджей-сет", "dj-сет",
+        "кинопоказ", "премьера",
     ]
+
     if any(k in t for k in allowed_any):
         return True
 
-    # кино/фильм — только если есть 'премьера'
     if ("кино" in t or "фильм" in t) and "премьера" in t:
         return True
 
     return False
 
-# ====== AGRO helpers + сборщик ======
 
-def _dedupe_by_url_title(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    seen: set[tuple[str, str]] = set()
-    out: List[Dict[str, Any]] = []
-    for it in items:
-        u = (it.get("url") or "").strip().lower()
-        t = (it.get("title") or "").strip().lower()
-        key = (u, t)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(it)
-    return out
-
-def _agro_keep(title: str) -> bool:
-    """Фильтр 'бизнес‑повестки' для агро."""
-    t = (title or "").lower()
-
-    allow = [
-        "рынок", "экспорт", "импорт", "квота", "господдерж", "субсид",
-        "урожай", "посев", "сбор", "засуха", "погода", "прогноз", "гкт",
-        "цена", "подорожан", "подешев", "индекс", "инфляц",
-        "зерн", "масл", "молок", "мяс", "скот", "птиц", "сахар",
-        "логист", "порт", "жд", "перевалк", "экспортная пошлина",
-        "техника", "технолог", "дрон", "агротех", "инвестици", "проект",
-        "мсх", "минсельхоз", "постановлен", "приказ", "ФОТ", "меры поддержки"
-    ]
-    deny = [
-        "рецепт", "как посадить", "огород", "дача", "садовод",
-        "лайфхак", "маринад", "кулинар", "подкормк", "удобрение своими",
-        "домашн", "рассада", "цветок", "комнатн"
-    ]
-
-    if any(x in t for x in deny):
-        return False
-    return any(x in t for x in allow)
-
-async def get_agro(limit: int = 10) -> List[Dict[str, Any]]:
-    """Новости агро: сайты + Telegram, фильтр бизнес-повестки, дедуп, дневная рандомизация."""
-    items: List[Dict[str, Any]] = []
-
-    # --- 1) Профильные сайты ---
-    sources = [
-        "https://www.agroinvestor.ru/news/",
-        "https://www.agroxxi.ru/novosti.html",
-        "https://mcx.gov.ru/press-service/news/",
-    ]
-    try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=15) as client:
-            for url in sources:
-                html_text = await fetch_html(client, url)
-                if not html_text:
-                    continue
-                soup = BeautifulSoup(html_text, "html.parser")
-                for a in soup.select("a[href]")[:120]:
-                    title = a.get_text(" ", strip=True)
-                    href = (a.get("href") or "").strip()
-                    if not title or len(title) < 12:
-                        continue
-                    if not _agro_keep(title):
-                        continue
-                    # абсолютная ссылка
-                    if href.startswith("/"):
-                        from urllib.parse import urlparse, urljoin
-                        base = urlparse(url)
-                        href = urljoin(f"{base.scheme}://{base.netloc}", href)
-                    if not href.startswith("http"):
-                        continue
-                    items.append({
-                        "title": short(title, 120),
-                        "summary": "",
-                        "url": href,
-                        "image": "",
-                        "_src": "site",
-                    })
-    except Exception:
-        pass
-
-    # --- 2) Telegram-каналы (существующий список AGRO_TELEGRAM) ---
-    try:
-        tg = await get_telegram_news(AGRO_TELEGRAM, limit_per_channel=3, total_limit=15)
-        for it in tg:
-            title = (it.get("title") or "").strip()
-            if title and _agro_keep(title):
-                items.append({
-                    "title": short(title, 120),
-                    "summary": short(it.get("summary") or "", 220),
-                    "url": it.get("url") or "",
-                    "image": it.get("image") or "",
-                    "_src": "tg",
-                })
-    except Exception:
-        pass
-
-    # Дедуп + дневная рандомизация + лимит
-    items = _dedupe_by_url_title(items)
-    random.Random(_daily_seed("agro")).shuffle(items)
-    return items[:limit]
-
-# ================== SVO (телеграм + фильтр + дедуп) ===================
-def _svo_keep(text: str) -> bool:
-    """Фильтр СВО: мягче. Пускаем Путин/переговоры, иначе нужна связка из 2 групп."""
-    t = (text or "").lower()
-
-    # ❌ чёрный список (не про войну)
-    deny = [
-        "блогер", "шоумен", "актёр", "актрис", "певиц", "певец",
-        "шоу", "концерт", "сериал", "кино", "премьера", "фильм",
-        "ивент", "селеб", "звезда", "скандал",
-        "бизнес", "компания", "акции", "крипт", "магазин", "мода"
-    ]
-    if any(x in t for x in deny):
-        return False
-
-    # ✅ маркеры темы
-    core = [
-        "сво", "спецоперац", "лбс", "фронт", "военн", "сводк", "минобороны",
-        "всу", "зсу", "бригада", "батальон", "полк",
-        "артилл", "мином", "пво", "бпла", "дрон", "шахед", "герань",
-        "ракет", "танк", "бронетех", "боеприпас", "окоп", "инженерн",
-        "сша", "америка", "зеленский", "путин", "переговор"
-    ]
-    actions = [
-        "обстрел", "удар", "штурм", "рейд", "наступ", "контрнаступ",
-        "прорыв", "оборона", "сбит", "подрыв", "взорван",
-        "эвакуац", "переброс", "задержан", "зачистк", "высадк"
-    ]
-    places = [
-        "бахмут", "артёмовск", "авдеев", "купянск", "лиман", "сватово",
-        "угледар", "запорож", "херсон", "донецк", "луганск",
-        "кременн", "часов яр", "марьинк", "работин", "харков", "харьков"
-    ]
-
-    # Явные пропуски
-    if "путин" in t or "переговор" in t:
-        return True
-
-    has_core = any(k in t for k in core)
-    has_actions = any(k in t for k in actions)
-    has_places = any(k in t for k in places)
-
-    # достаточно 2 из 3 групп, либо core + (actions|places)
-    score = sum([has_core, has_actions, has_places])
-    return score >= 1 and (has_core or has_actions)
-
-
-async def get_svo(limit: int = 10) -> List[Dict[str, Any]]:
-    """Новости СВО из телеграм-каналов + жёсткий фильтр и дедупликация."""
-    raw = await get_telegram_news(
-        SVO_TELEGRAM,
-        limit_per_channel=6,   # берём побольше сырья
-        total_limit=40
-    )
-
-    out: List[Dict[str, Any]] = []
-    seen: set[str] = set()
-
-    for it in raw:  # уже отсортировано по времени внутри get_telegram_news
-        title = (it.get("title") or "").strip()
-        if not title or not _svo_keep(title):
-            continue
-
-        key = title.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-
-        out.append({
-            "title": short(title, 160),
-            "summary": short(it.get("summary") or "", 240),
-            "url": it.get("url") or "",
-            "image": it.get("image") or "",
-        })
-
-        if len(out) >= limit:
-            break
-
-    return out
-
-# ================== AI (новости, строгий фильтр + дедуп) ===================
-async def get_ai_news(limit: int = 10) -> List[Dict[str, Any]]:
-    """AI-лента: берём заголовки, фильтруем по ключевым словам, дедупим и нормализуем ссылки."""
-    sites = [
-        "https://techcrunch.com/tag/artificial-intelligence/",
-        "https://venturebeat.com/category/ai/",
-        "https://www.technologyreview.com/topic/artificial-intelligence/",
-        "https://www.theverge.com/artificial-intelligence",
-        "https://openai.com/blog/",
-        "https://vc.ru/ai",
-        "https://rb.ru/tag/iskusstvennyy-intellekt/",
-        "https://www.computerra.ru/tag/iskusstvennyj-intellekt/",
-    ]
-
-    # ужесточённые ключевые слова (ядро)
-    kw_core = [
-        "ai", "искусственный интеллект", "нейросет", "llm", "gpt", "genai",
-        "модель", "foundation model", "трансформер", "r1", "mistral", "llama",
-        "distillation", "fine-tuning", "inference", "rag", "agent"
-    ]
-    # «сигнальные» маркеры (релизы/исследования/веса/opensource и т.п.)
-    kw_signal = [
-        "релиз", "запуск", "announc", "update", "обновлен", "weights",
-        "research", "study", "paper", "benchmark", "sota",
-        "open source", "opensource", "github", "репозитор", "датасет"
-    ]
-
-    out: List[Dict[str, Any]] = []
-    seen_titles: set[str] = set()
-    seen_urls: set[str] = set()
-
-    def good(title: str) -> bool:
-        t = (title or "").lower()
-        if not any(k in t for k in kw_core):
-            return False
-        # усиливаем материалы с сигналами
-        if any(k in t for k in kw_signal):
-            return True
-        # и пропускаем явно «про модели»
-        return any(k in t for k in ["model", "модель", "llm", "gpt", "mistral", "llama", "r1"])
-
-    async with httpx.AsyncClient(follow_redirects=True, timeout=15) as client:
-        for url in sites:
-            page = await fetch_html(client, url)
-            if not page:
-                continue
-            soup = BeautifulSoup(page, "html.parser")
-            for a in soup.select("a[href]")[:120]:
-                title = a.get_text(" ", strip=True)
-                href = (a.get("href") or "").strip()
-                if not title or len(title) < 20:
-                    continue
-                if not good(title):
-                    continue
-
-                # нормализация относительных ссылок
-                if href.startswith("/"):
-                    from urllib.parse import urlparse, urljoin
-                    base = urlparse(url)
-                    href = urljoin(f"{base.scheme}://{base.netloc}", href)
-                if not href.startswith("http"):
-                    continue
-
-                # дедуп по заголовку/ссылке
-                key_t = title.lower()
-                key_u = href.split("?")[0].rstrip("/")
-                if key_t in seen_titles or key_u in seen_urls:
-                    continue
-                seen_titles.add(key_t)
-                seen_urls.add(key_u)
-
-                out.append({
-                    "title": short(title, 120),
-                    "summary": "",
-                    "url": href,
-                    "image": "",
-                })
-
-    random.Random(_daily_seed("ai")).shuffle(out)
-    return out[:limit]
-
-# ================== АФИША (KudaGo + Афиша.ру + Telegram, фильтры) ===================
 async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
 
-    # --- 1) KudaGo ---
+    # 1) KudaGo API
     try:
         today = now_ts()
         month = int((datetime.now(MSK_TZ) + timedelta(days=30)).timestamp())
-        async with httpx.AsyncClient(follow_redirects=True, timeout=15) as client:
+
+        async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
             data = await fetch_json(
                 client,
                 "https://kudago.com/public-api/v1.4/events/",
@@ -493,9 +396,16 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
                 expand="place",
                 text_format="plain",
             )
+
             for e in (data or {}).get("results", []):
                 title = (e.get("title") or "").strip()
-                if not _is_allowed_event(title):
+                description = (e.get("description") or "").strip()
+                place = (e.get("place") or {}).get("title") or ""
+
+                if not title:
+                    continue
+
+                if not _is_allowed_event(title, description, place):
                     continue
 
                 date_str = ""
@@ -507,11 +417,13 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
                     except Exception:
                         pass
 
-                place = (e.get("place") or {}).get("title") or ""
                 summary_parts = [date_str, place]
-                summary = " · ".join(x for x in summary_parts if x) or (e.get("description") or "Событие")
+                summary = " · ".join(x for x in summary_parts if x)
+                if not summary:
+                    summary = short(description, 220) or "Событие в Москве"
 
                 img = e["images"][0].get("image") if e.get("images") else ""
+
                 items.append({
                     "title": short(title, 120),
                     "summary": short(summary, 240),
@@ -522,42 +434,27 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
     except Exception:
         pass
 
-    # --- 2) Afisha.ru ---
+    # 2) Afisha.ru
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=15) as client:
-            html_text = await fetch_html(client, "https://www.afisha.ru/msk/")
-            if html_text:
-                soup = BeautifulSoup(html_text, "html.parser")
-                for a in soup.select("a[href]")[:120]:
-                    text = a.get_text(" ", strip=True)
-                    href = a.get("href") or ""
-                    if not text or len(text) < 8:
-                        continue
-                    if href.startswith("/"):
-                        href = "https://www.afisha.ru" + href
-                    if not _is_allowed_event(text):
-                        continue
-                    items.append({
-                        "title": short(text, 120),
-                        "summary": "",
-                        "url": href,
-                        "image": "",
-                        "_src": "afisha",
-                    })
+        site_items = await collect_links_from_sites(
+            sites=["https://www.afisha.ru/msk/"],
+            keep_func=lambda text: _is_allowed_event(text),
+            summary="Событие / афиша Москвы",
+        )
+        items.extend(site_items)
     except Exception:
         pass
 
-    # --- 3) Telegram ---
+    # 3) Telegram
     try:
-        tg = await get_telegram_news(AFISHA_TELEGRAM, limit_per_channel=3, total_limit=12)
+        tg = await get_telegram_news(AFISHA_TELEGRAM, limit_per_channel=4, total_limit=15)
         for it in tg:
-            title = (it.get("title") or "").strip()
-            if not title:
+            text = f"{it.get('title') or ''} {it.get('summary') or ''}"
+            if not _is_allowed_event(text):
                 continue
-            if not _is_allowed_event(title):
-                continue
+
             items.append({
-                "title": short(title, 120),
+                "title": short(it.get("title") or "", 120),
                 "summary": short(it.get("summary") or "", 240),
                 "url": it.get("url") or "",
                 "image": it.get("image") or "",
@@ -566,139 +463,406 @@ async def get_afisha(limit: int = 10) -> List[Dict[str, Any]]:
     except Exception:
         pass
 
-    # --- рандомизация на день и лимит ---
-    random.Random(_daily_seed("afisha")).shuffle(items)
+    items = _dedupe_by_url_title(items)
+    shuffle_daily(items, "afisha")
+
     return items[:limit]
+
+
+# ----------------------- RESTAURANTS -----------------------
+
+def _restaurant_keep(text: str) -> bool:
+    t = (text or "").lower()
+
+    if is_hard_excluded(t):
+        return False
+
+    allow = [
+        "открылся", "открылась", "открылось", "открыли",
+        "новый ресторан", "новое кафе", "новая кофейня",
+        "новый бар", "новое бистро", "новое место",
+        "запустили завтраки", "новое меню", "бранч",
+        "гастрономический", "гастрономия", "шеф", "дегустация",
+        "пиццерия", "винный бар", "коктейльный бар",
+        "кофейня", "ресторан", "кафе", "бар", "бистро",
+        "куда идти есть", "где есть", "ресторанная новость",
+    ]
+
+    deny = [
+        "скидка", "промокод", "доставка", "франшиза",
+        "вакансия", "ищем сотрудников", "розыгрыш",
+        "кейтеринг", "корпоратив", "реклама", "партнерский материал",
+        "бизнес-ланч от", "готовим дома", "рецепт",
+    ]
+
+    if any(k in t for k in deny):
+        return False
+
+    return any(k in t for k in allow)
+
+
+async def get_restaurants(limit: int = 10) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+
+    sites = [
+        "https://www.restoclub.ru/msk/search/novye-restorany-kafe-i-bary-v-moskve",
+        "https://www.afisha.ru/msk/restaurants/",
+        "https://daily.afisha.ru/eating/",
+        "https://bg.ru/bg/food/food-news",
+    ]
+
+    try:
+        site_items = await collect_links_from_sites(
+            sites=sites,
+            keep_func=_restaurant_keep,
+            summary="Новое место / ресторанная новость",
+            max_links_per_site=180,
+        )
+        items.extend(site_items)
+    except Exception:
+        pass
+
+    try:
+        tg = await get_telegram_news(
+            RESTAURANTS_TELEGRAM,
+            limit_per_channel=5,
+            total_limit=30,
+        )
+
+        for it in tg:
+            text = f"{it.get('title') or ''} {it.get('summary') or ''}"
+
+            if not _restaurant_keep(text):
+                continue
+
+            items.append({
+                "title": short(it.get("title") or "", 120),
+                "summary": short(it.get("summary") or "", 240),
+                "url": it.get("url") or "",
+                "image": it.get("image") or "",
+                "_src": "tg",
+            })
+    except Exception:
+        pass
+
+    items = _dedupe_by_url_title(items)
+    shuffle_daily(items, "restaurants")
+
+    return items[:limit]
+
+
+# ----------------------- CITY LIFE -----------------------
+
+def _city_life_keep(text: str) -> bool:
+    t = (text or "").lower()
+
+    if is_hard_excluded(t):
+        return False
+
+    allow = [
+        "открылся парк", "открылась площадка", "открылось пространство",
+        "новое пространство", "городской маршрут", "пешеходный маршрут",
+        "смотровая площадка", "музей", "выставочное пространство",
+        "набережная", "парк", "сквер", "сад", "благоустройство",
+        "куда сходить", "выходные в москве", "московские выходные",
+        "летний кинотеатр", "каток", "ярмарка", "маркет",
+        "городской фестиваль", "фестиваль в москве",
+    ]
+
+    deny = [
+        "дтп", "происшествие", "пожар", "полиция", "суд", "штраф",
+        "задержали", "арестовали", "авария", "пробки",
+        "коммунальная авария", "тариф", "депутат", "мэрия заявила",
+        "жк", "новостройка", "ипотека", "аренда квартиры",
+    ]
+
+    if any(k in t for k in deny):
+        return False
+
+    return any(k in t for k in allow)
+
+
+async def get_city_life(limit: int = 10) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+
+    sites = [
+        "https://www.mos.ru/news/",
+        "https://www.the-village.ru/city",
+        "https://daily.afisha.ru/cities/",
+        "https://bg.ru/bg/city",
+    ]
+
+    try:
+        site_items = await collect_links_from_sites(
+            sites=sites,
+            keep_func=_city_life_keep,
+            summary="Городская новость / новое место в Москве",
+            max_links_per_site=160,
+        )
+        items.extend(site_items)
+    except Exception:
+        pass
+
+    try:
+        tg = await get_telegram_news(
+            CITY_LIFE_TELEGRAM,
+            limit_per_channel=5,
+            total_limit=15,
+        )
+
+        for it in tg:
+            text = f"{it.get('title') or ''} {it.get('summary') or ''}"
+
+            if not _city_life_keep(text):
+                continue
+
+            items.append({
+                "title": short(it.get("title") or "", 120),
+                "summary": short(it.get("summary") or "", 240),
+                "url": it.get("url") or "",
+                "image": it.get("image") or "",
+                "_src": "tg",
+            })
+    except Exception:
+        pass
+
+    items = _dedupe_by_url_title(items)
+    shuffle_daily(items, "city_life")
+
+    return items[:limit]
+
+
+# ----------------------- AI NEWS -----------------------
+
+def _ai_keep(text: str) -> bool:
+    t = (text or "").lower()
+
+    if is_hard_excluded(t):
+        return False
+
+    core = [
+        "искусственный интеллект", "нейросет", "нейронк",
+        "gpt", "chatgpt", "openai", "claude", "anthropic",
+        "gemini", "google ai", "deepseek", "qwen", "llama",
+        "mistral", "yandexgpt", "gigachat",
+        "llm", "генеративный ии", "ai-агент", "ai агент",
+        "модель", "генерация видео", "генерация изображений",
+        "распознавание речи", "голосовая модель",
+    ]
+
+    signal = [
+        "запустил", "запустила", "представил", "представила",
+        "обновил", "обновила", "релиз", "анонсировал",
+        "научили", "тестирует", "доступна", "вышла",
+        "исследование", "бенчмарк", "open source", "открытый исходный код",
+        "новая версия", "добавил", "добавила",
+    ]
+
+    deny = [
+        "меморандум", "подписали соглашение", "цифровая трансформация",
+        "форум", "конференция", "стратегическая сессия",
+        "внедрила решение", "импортозамещение",
+        "для корпоративных клиентов", "b2b", "госсектор",
+    ]
+
+    if any(k in t for k in deny):
+        return False
+
+    return any(k in t for k in core) and (
+        any(k in t for k in signal)
+        or any(k in t for k in ["gpt", "claude", "gemini", "deepseek", "llama", "mistral"])
+    )
+
+
+async def get_ai_news(limit: int = 10) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+
+    ru_sites = [
+        "https://habr.com/ru/news/",
+        "https://habr.com/ru/hubs/artificial_intelligence/articles/",
+        "https://vc.ru/ai",
+        "https://rb.ru/tag/iskusstvennyy-intellekt/",
+        "https://www.computerra.ru/tag/iskusstvennyj-intellekt/",
+        "https://www.cnews.ru/news",
+    ]
+
+    en_sites_backup = [
+        "https://openai.com/blog/",
+        "https://www.theverge.com/artificial-intelligence",
+        "https://techcrunch.com/tag/artificial-intelligence/",
+    ]
+
+    try:
+        ru_items = await collect_links_from_sites(
+            sites=ru_sites,
+            keep_func=_ai_keep,
+            summary="Новость про ИИ",
+            max_links_per_site=180,
+        )
+        items.extend(ru_items)
+    except Exception:
+        pass
+
+    # Если русскоязычных источников мало — добираем англоязычными.
+    if len(items) < limit:
+        try:
+            en_items = await collect_links_from_sites(
+                sites=en_sites_backup,
+                keep_func=_ai_keep,
+                summary="AI news / источник на английском",
+                max_links_per_site=120,
+            )
+            items.extend(en_items)
+        except Exception:
+            pass
+
+    items = _dedupe_by_url_title(items)
+    shuffle_daily(items, "ai")
+
+    return items[:limit]
+
+
+# ----------------------- TMDB: MOVIES / SERIES -----------------------
 
 def six_months_ago_str() -> str:
     return (datetime.now(MSK_TZ) - timedelta(days=182)).strftime("%Y-%m-%d")
 
-def seed_for_today() -> int:
-    """Один и тот же seed на текущую дату в MSK — порядок меняется раз в день."""
-    return int(datetime.now(MSK_TZ).strftime("%Y%m%d"))
 
-def shuffle_daily(items: list) -> list:
-    """Детерминированная на день перестановка списка."""
-    import random
-    rnd = random.Random(seed_for_today())
-    rnd.shuffle(items)
-    return items
+async def tmdb_collect(
+    client: httpx.AsyncClient,
+    url: str,
+    base_params: dict,
+    pages: int = 3,
+) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
 
-async def tmdb_collect(client: httpx.AsyncClient, url: str, base_params: dict, pages: int = 3) -> list[dict]:
-    """Собираем несколько страниц TMDB для более широкого пула, чем одна страница."""
-    out: list[dict] = []
-    for p in range(1, pages + 1):
+    for page in range(1, pages + 1):
         params = dict(base_params)
-        params["page"] = p
+        params["page"] = page
+
         data = await fetch_json(client, url, **params)
         results = (data or {}).get("results", []) or []
+
         if not results:
             break
+
         out.extend(results)
+
     return out
 
-# ================== ОБНОВЛЕНО: СЕРИАЛЫ (рандомизация с дневной солью) ==================
-async def get_series(limit: int = 5) -> List[Dict[str, Any]]:
-    if not TMDB_API_KEY:
-        return [{
-            "title": "Нет TMDB ключа",
-            "summary": "Добавьте TMDB_API_KEY в .env и перезапустите.",
-            "url": "",
-            "image": ""
-        }]
 
-    url = "https://api.themoviedb.org/3/discover/tv"
-    params = {
-        "api_key": TMDB_API_KEY,
-        "language": "ru-RU",
-        "sort_by": "vote_average.desc",
-        "vote_average.gte": 7.0,
-        "first_air_date.gte": six_months_ago_str(),
-        "vote_count.gte": 100,
-        "include_adult": "false",
-        "page": 1,
-    }
-
-    out: List[Dict[str, Any]] = []
-    async with httpx.AsyncClient(follow_redirects=True) as client:
-        data = await fetch_json(client, url, **params)
-        for tv in (data or {}).get("results", []):
-            if tv.get("original_language") not in ("en", "ru", "ko", "ja", "es", "fr", "de", "it"):
-                continue
-            title = tv.get("name") or tv.get("original_name") or "Сериал"
-            vote = tv.get("vote_average") or 0.0
-            cnt = tv.get("vote_count") or 0
-            overview = tv.get("overview") or "Описание отсутствует."
-            poster = tv.get("poster_path") or ""
-            img = f"https://image.tmdb.org/t/p/w780{poster}" if poster else ""
-            tmdb_id = tv.get("id")
-            more = f"https://www.themoviedb.org/tv/{tmdb_id}" if tmdb_id else ""
-            rating_str = f"Рейтинг TMDB: {vote:.1f} ({cnt} оценок)" if vote > 0 else "Рейтинг TMDB: н/д"
-            out.append({
-                "title": title,
-                "summary": f"{rating_str}. {short(overview, 220)}",
-                "url": more,
-                "image": img,
-            })
-
-    # === рандомизация на день ===
-    today_salt = datetime.now(MSK_TZ).strftime("%Y-%m-%d") + "series"
-    random.Random(today_salt).shuffle(out)
-
-    return out[:limit]
+def kinopoisk_search_url(title: str) -> str:
+    return f"https://www.kinopoisk.ru/index.php?kp_query={quote_plus(title)}"
 
 
-# ================== ОБНОВЛЕНО: ФИЛЬМЫ (рандомизация с дневной солью) ===================
 async def get_movies(limit: int = 5) -> List[Dict[str, Any]]:
     if not TMDB_API_KEY:
         return [{
             "title": "Нет TMDB ключа",
             "summary": "Добавьте TMDB_API_KEY в .env и перезапустите.",
             "url": "",
-            "image": ""
+            "image": "",
         }]
 
     url = "https://api.themoviedb.org/3/discover/movie"
     params = {
         "api_key": TMDB_API_KEY,
         "language": "ru-RU",
-        "sort_by": "vote_average.desc",
-        "vote_average.gte": 7.0,
+        "sort_by": "popularity.desc",
         "primary_release_date.gte": six_months_ago_str(),
-        "vote_count.gte": 200,
+        "vote_count.gte": 250,
         "include_adult": "false",
-        "page": 1,
     }
 
+    allowed_languages = {"en", "ru", "ko", "ja", "es", "fr", "de", "it"}
     out: List[Dict[str, Any]] = []
-    async with httpx.AsyncClient(follow_redirects=True) as client:
-        data = await fetch_json(client, url, **params)
-        for mv in (data or {}).get("results", []):
-            if mv.get("original_language") not in ("en", "ru", "ko", "ja", "es", "fr", "de", "it"):
+
+    async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
+        results = await tmdb_collect(client, url, params, pages=3)
+
+        for mv in results:
+            if mv.get("original_language") not in allowed_languages:
                 continue
+
+            vote = float(mv.get("vote_average") or 0.0)
+            count = int(mv.get("vote_count") or 0)
+
+            if vote < 6.5 or count < 250:
+                continue
+
             title = mv.get("title") or mv.get("original_title") or "Фильм"
-            vote = mv.get("vote_average") or 0.0
-            cnt = mv.get("vote_count") or 0
             overview = mv.get("overview") or "Описание отсутствует."
             poster = mv.get("poster_path") or ""
             img = f"https://image.tmdb.org/t/p/w780{poster}" if poster else ""
-            tmdb_id = mv.get("id")
-            more = f"https://www.themoviedb.org/movie/{tmdb_id}" if tmdb_id else ""
-            rating_str = f"Рейтинг TMDB: {vote:.1f} ({cnt} оценок)" if vote > 0 else "Рейтинг TMDB: н/д"
+
             out.append({
                 "title": title,
-                "summary": f"{rating_str}. {short(overview, 220)}",
-                "url": more,
+                "summary": f"TMDB: {vote:.1f} ({count} оценок). {short(overview, 220)}",
+                "url": kinopoisk_search_url(title),
                 "image": img,
             })
 
-    # === рандомизация на день ===
-    today_salt = datetime.now(MSK_TZ).strftime("%Y-%m-%d") + "movies"
-    random.Random(today_salt).shuffle(out)
+    out = _dedupe_by_url_title(out)
+    shuffle_daily(out, "movies")
 
     return out[:limit]
 
-# ----------------------- HTML (UI) -----------------------
+
+async def get_series(limit: int = 5) -> List[Dict[str, Any]]:
+    if not TMDB_API_KEY:
+        return [{
+            "title": "Нет TMDB ключа",
+            "summary": "Добавьте TMDB_API_KEY в .env и перезапустите.",
+            "url": "",
+            "image": "",
+        }]
+
+    url = "https://api.themoviedb.org/3/discover/tv"
+    params = {
+        "api_key": TMDB_API_KEY,
+        "language": "ru-RU",
+        "sort_by": "popularity.desc",
+        "first_air_date.gte": six_months_ago_str(),
+        "vote_count.gte": 80,
+        "include_adult": "false",
+    }
+
+    allowed_languages = {"en", "ru", "ko", "ja", "es", "fr", "de", "it"}
+    out: List[Dict[str, Any]] = []
+
+    async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
+        results = await tmdb_collect(client, url, params, pages=3)
+
+        for tv in results:
+            if tv.get("original_language") not in allowed_languages:
+                continue
+
+            vote = float(tv.get("vote_average") or 0.0)
+            count = int(tv.get("vote_count") or 0)
+
+            if vote < 6.8 or count < 80:
+                continue
+
+            title = tv.get("name") or tv.get("original_name") or "Сериал"
+            overview = tv.get("overview") or "Описание отсутствует."
+            poster = tv.get("poster_path") or ""
+            img = f"https://image.tmdb.org/t/p/w780{poster}" if poster else ""
+
+            out.append({
+                "title": title,
+                "summary": f"TMDB: {vote:.1f} ({count} оценок). {short(overview, 220)}",
+                "url": kinopoisk_search_url(title),
+                "image": img,
+            })
+
+    out = _dedupe_by_url_title(out)
+    shuffle_daily(out, "series")
+
+    return out[:limit]
+
+
+# ----------------------- HTML UI -----------------------
+
 INDEX_HTML = f"""
 <!doctype html>
 <html lang="ru">
@@ -707,14 +871,12 @@ INDEX_HTML = f"""
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>{html.escape(APP_TITLE)}</title>
 
-  <!-- PWA / базовые мета -->
   <meta name="theme-color" content="#0f1115">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Моя подборка">
   <link rel="manifest" href="/static/manifest.webmanifest">
 
-  <!-- Иконки -->
   <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/android-chrome-192x192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/android-chrome-512x512.png">
@@ -723,54 +885,150 @@ INDEX_HTML = f"""
 
   <style>
     :root {{
-      --bg:#0f1115; --fg:#e9eef5; --muted:#97a1b3; --card:#171a21; --brand:#4ea3ff;
+      --bg:#0f1115;
+      --fg:#e9eef5;
+      --muted:#97a1b3;
+      --card:#171a21;
+      --brand:#4ea3ff;
       --radius:18px;
     }}
-    * {{ box-sizing: border-box; }}
+
+    * {{
+      box-sizing: border-box;
+    }}
+
     body {{
-      margin:0; background:var(--bg); color:var(--fg);
+      margin:0;
+      background:var(--bg);
+      color:var(--fg);
       font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Inter,Arial;
       padding:24px 16px 40px;
     }}
-    h1{{ margin:0 0 18px; font-size:36px; font-weight:800; }}
 
-    .grid {{ display:grid; gap:16px; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); }}
+    h1 {{
+      margin:0 0 18px;
+      font-size:36px;
+      font-weight:800;
+    }}
+
+    .grid {{
+      display:grid;
+      gap:16px;
+      grid-template-columns:repeat(auto-fill,minmax(280px,1fr));
+    }}
+
     .card {{
-      background:var(--card); border-radius:var(--radius); overflow:hidden; cursor:pointer;
-      border:1px solid #202533; transition:.2s transform;
+      background:var(--card);
+      border-radius:var(--radius);
+      overflow:hidden;
+      cursor:pointer;
+      border:1px solid #202533;
+      transition:.2s transform, .2s border-color;
     }}
-    .card:hover{{ transform:translateY(-2px); }}
-    .thumb{{ width:100%; height:150px; object-fit:cover; display:block; }}
-    .title{{ padding:14px 16px 18px; font-size:22px; font-weight:800; }}
-    #panel{{ margin-top:22px; }}
-    .hidden{{ display:none; }}
 
-    .item{{ background:var(--card); border:1px solid #202533; border-radius:var(--radius); overflow:hidden; margin:14px 0; }}
-    .item .cover{{ width:100%; height:220px; object-fit:cover; display:block; }}
-    .item .body{{ padding:14px 16px 16px; }}
-    .item .name{{ font-size:22px; font-weight:800; margin:0 0 8px; }}
-    .item .desc{{ color:var(--muted); margin:0 0 12px; }}
-    .btn{{ display:inline-flex; align-items:center; gap:8px; background:#1f2937; color:#fff; text-decoration:none;
-      border:1px solid #2a3446; padding:10px 14px; border-radius:11px; font-weight:600; }}
+    .card:hover {{
+      transform:translateY(-2px);
+      border-color:#2d3a52;
+    }}
 
-    /* === Кнопка установки PWA + подсказка === */
+    .thumb {{
+      width:100%;
+      height:150px;
+      object-fit:cover;
+      display:block;
+    }}
+
+    .title {{
+      padding:14px 16px 18px;
+      font-size:22px;
+      font-weight:800;
+    }}
+
+    #panel {{
+      margin-top:22px;
+    }}
+
+    .hidden {{
+      display:none;
+    }}
+
+    .item {{
+      background:var(--card);
+      border:1px solid #202533;
+      border-radius:var(--radius);
+      overflow:hidden;
+      margin:14px 0;
+    }}
+
+    .item .cover {{
+      width:100%;
+      height:220px;
+      object-fit:cover;
+      display:block;
+    }}
+
+    .item .body {{
+      padding:14px 16px 16px;
+    }}
+
+    .item .name {{
+      font-size:22px;
+      font-weight:800;
+      margin:0 0 8px;
+    }}
+
+    .item .desc {{
+      color:var(--muted);
+      margin:0 0 12px;
+    }}
+
+    .btn {{
+      display:inline-flex;
+      align-items:center;
+      gap:8px;
+      background:#1f2937;
+      color:#fff;
+      text-decoration:none;
+      border:1px solid #2a3446;
+      padding:10px 14px;
+      border-radius:11px;
+      font-weight:600;
+    }}
+
     .install-btn {{
-      position: fixed; right: 16px; top: 16px; z-index: 1000;
-      background:#1f2937; color:#fff; border:1px solid #2a3446;
-      padding:10px 14px; border-radius:11px; font-weight:600;
-      display:none; cursor:pointer;
+      position: fixed;
+      right: 16px;
+      top: 16px;
+      z-index: 1000;
+      background:#1f2937;
+      color:#fff;
+      border:1px solid #2a3446;
+      padding:10px 14px;
+      border-radius:11px;
+      font-weight:600;
+      display:none;
+      cursor:pointer;
     }}
+
     .install-hint {{
-      position: fixed; right: 16px; top: 60px; z-index: 1000;
-      background:#111827; color:#e5e7eb; border:1px solid #374151;
-      padding:10px 12px; border-radius:10px; font-size:14px; display:none;
+      position: fixed;
+      right: 16px;
+      top: 60px;
+      z-index: 1000;
+      background:#111827;
+      color:#e5e7eb;
+      border:1px solid #374151;
+      padding:10px 12px;
+      border-radius:10px;
+      font-size:14px;
+      display:none;
     }}
   </style>
 </head>
-<body>
-  <h1>{datetime.now(MSK_TZ).strftime("%d %B %Y")}</h1>
 
-  <!-- Кнопка установки и подсказка -->
+<body>
+  <h1>{datetime.now(MSK_TZ).strftime("%d.%m.%Y")}</h1>
+
   <button id="installBtn" class="install-btn">📲 Установить</button>
   <div id="installHint" class="install-hint">Нажмите «Установить», чтобы добавить на экран</div>
 
@@ -779,22 +1037,27 @@ INDEX_HTML = f"""
       <img class="thumb" src="{TOPIC_IMAGES['afisha']}" alt="">
       <div class="title">Афиша Москвы</div>
     </div>
+
+    <div class="card" onclick="openTopic('restaurants')">
+      <img class="thumb" src="{TOPIC_IMAGES['restaurants']}" alt="">
+      <div class="title">Кафе и рестораны</div>
+    </div>
+
+    <div class="card" onclick="openTopic('city_life')">
+      <img class="thumb" src="{TOPIC_IMAGES['city_life']}" alt="">
+      <div class="title">City life</div>
+    </div>
+
     <div class="card" onclick="openTopic('series')">
       <img class="thumb" src="{TOPIC_IMAGES['series']}" alt="">
-      <div class="title">Сериалы (за 6 мес, ≥7.5)</div>
+      <div class="title">Сериалы</div>
     </div>
+
     <div class="card" onclick="openTopic('movies')">
       <img class="thumb" src="{TOPIC_IMAGES['movies']}" alt="">
-      <div class="title">Фильмы (за 6 мес, ≥7.5)</div>
+      <div class="title">Фильмы</div>
     </div>
-    <div class="card" onclick="openTopic('agro')">
-      <img class="thumb" src="{TOPIC_IMAGES['agro']}" alt="">
-      <div class="title">Агро-бизнес</div>
-    </div>
-    <div class="card" onclick="openTopic('svo')">
-      <img class="thumb" src="{TOPIC_IMAGES['svo']}" alt="">
-      <div class="title">Новости СВО</div>
-    </div>
+
     <div class="card" onclick="openTopic('ai')">
       <img class="thumb" src="{TOPIC_IMAGES['ai']}" alt="">
       <div class="title">Новости ИИ</div>
@@ -805,48 +1068,83 @@ INDEX_HTML = f"""
     <div id="output"></div>
   </div>
 
-  <!-- Логика загрузки карточек -->
   <script>
+    function esc(s) {{
+      return String(s || '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }}
+
+    function safeUrl(s) {{
+      const u = String(s || '');
+      if (u.startsWith('http://') || u.startsWith('https://')) return u;
+      return '';
+    }}
+
     async function openTopic(key) {{
       const panel = document.getElementById('panel');
       const output = document.getElementById('output');
+
       panel.classList.remove('hidden');
-      output.innerHTML = '<div class="item"><div class="body"><div class="name">Загрузка…</div><p class="desc">Получаю данные для: '+key+'</p></div></div>';
+      output.innerHTML = '<div class="item"><div class="body"><div class="name">Загрузка…</div><p class="desc">Получаю данные для: ' + esc(key) + '</p></div></div>';
 
       try {{
-        const r = await fetch('/data?topic=' + encodeURIComponent(key), {{
-          headers: {{'ngrok-skip-browser-warning': 'true'}}
+        const r = await fetch('/data?topic=' + encodeURIComponent(key) + '&force=1&_=' + Date.now(), {{
+          headers: {{
+            'ngrok-skip-browser-warning': 'true',
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache'
+          }},
+          cache: 'no-store'
         }});
+
         const js = await r.json();
+
         if (!Array.isArray(js) || js.length === 0) {{
           output.innerHTML = '<div class="item"><div class="body"><div class="name">Пусто</div><p class="desc">Нет данных. Попробуйте позже.</p></div></div>';
           return;
         }}
+
         let html = '';
+
         js.forEach(function(it) {{
+          const image = safeUrl(it.image);
+          const url = safeUrl(it.url);
+
           html += '<div class="item">';
-          if (it.image) html += '<img class="cover" src="'+it.image+'" alt="">';
+
+          if (image) {{
+            html += '<img class="cover" src="' + esc(image) + '" alt="">';
+          }}
+
           html += '<div class="body">';
-          html += '<div class="name">'+(it.title || '')+'</div>';
-          html += '<p class="desc">'+(it.summary || '')+'</p>';
-          if (it.url) html += '<a class="btn" target="_blank" rel="noopener" href="'+it.url+'">Подробнее →</a>';
+          html += '<div class="name">' + esc(it.title) + '</div>';
+          html += '<p class="desc">' + esc(it.summary) + '</p>';
+
+          if (url) {{
+            html += '<a class="btn" target="_blank" rel="noopener" href="' + esc(url) + '">Подробнее →</a>';
+          }}
+
           html += '</div></div>';
         }});
+
         output.innerHTML = html;
       }} catch (e) {{
         output.innerHTML = '<div class="item"><div class="body"><div class="name">Ошибка</div><p class="desc">Не удалось загрузить.</p></div></div>';
       }}
-      window.scrollTo({{top: panel.offsetTop - 8, behavior: 'smooth'}});
+
+      window.scrollTo({{ top: panel.offsetTop - 8, behavior: 'smooth' }});
     }}
   </script>
 
-  <!-- PWA: кнопка установки + SW -->
   <script>
     let deferredPrompt = null;
     const installBtn = document.getElementById('installBtn');
     const installHint = document.getElementById('installHint');
 
-    // Показываем кнопку, когда браузер даёт право установки
     window.addEventListener('beforeinstallprompt', (e) => {{
       e.preventDefault();
       deferredPrompt = e;
@@ -854,19 +1152,19 @@ INDEX_HTML = f"""
       installHint.style.display = 'block';
     }});
 
-    // Нажатие на "Установить"
     installBtn.addEventListener('click', async () => {{
       if (!deferredPrompt) return;
+
       deferredPrompt.prompt();
       const {{ outcome }} = await deferredPrompt.userChoice;
-      // Прячем элементы после выбора
+
       installBtn.style.display = 'none';
       installHint.style.display = 'none';
       deferredPrompt = null;
+
       console.log(outcome === 'accepted' ? 'Установлено ✅' : 'Отменено ❌');
     }});
 
-    // Регистрация Service Worker
     if ('serviceWorker' in navigator) {{
       window.addEventListener('load', () => {{
         navigator.serviceWorker.register('/static/sw.js')
@@ -879,12 +1177,14 @@ INDEX_HTML = f"""
 </html>
 """
 
+
 # ----------------------- ROUTES -----------------------
+
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
     return HTMLResponse(INDEX_HTML)
 
-# ===== ОБНОВЛЕНО: добавлен параметр force=1 для обхода кэша =====
+
 @app.get("/data", response_class=JSONResponse)
 async def data(topic: str = Query(...), force: int = Query(0)) -> JSONResponse:
     topic = (topic or "").lower().strip()
@@ -892,20 +1192,27 @@ async def data(topic: str = Query(...), force: int = Query(0)) -> JSONResponse:
     if not force:
         cached = cache_get(topic)
         if cached is not None:
-            return JSONResponse(cached)
+            return JSONResponse(
+                cached,
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                    "Pragma": "no-cache",
+                },
+            )
 
     items: List[Dict[str, Any]] = []
+
     try:
         if topic == "afisha":
             items = await get_afisha(limit=10)
+        elif topic == "restaurants":
+            items = await get_restaurants(limit=10)
+        elif topic == "city_life":
+            items = await get_city_life(limit=10)
         elif topic == "series":
             items = await get_series(limit=5)
         elif topic == "movies":
             items = await get_movies(limit=5)
-        elif topic == "agro":
-            items = await get_agro(limit=10)
-        elif topic == "svo":
-            items = await get_svo(limit=10)
         elif topic == "ai":
             items = await get_ai_news(limit=10)
         else:
@@ -914,4 +1221,11 @@ async def data(topic: str = Query(...), force: int = Query(0)) -> JSONResponse:
         items = []
 
     cache_set(topic, items)
-    return JSONResponse(items)
+
+    return JSONResponse(
+        items,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
