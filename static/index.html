@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f4ee"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Сводка — Моя подборка</title><link rel="manifest" href="/static/manifest.webmanifest"><link rel="icon" href="/static/icon.svg"><link rel="apple-touch-icon" href="/static/icon-180.png"><link rel="stylesheet" href="/static/style.css?v=2.1">
+<script defer src="/static/app.js?v=2.1"></script>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+ <a href="/" class="brand"><div class="brand-mark">с.</div><div>сводка<span>личная редакция</span></div></a>
+ <nav id="nav" aria-label="Разделы"></nav>
+ <div class="side-footer">
+  <button class="nav-btn" id="sourceNav"><span class="ic">◎</span>Источники <span class="nav-end" id="sourceDot"></span></button>
+  <button class="nav-btn" id="theme"><span class="ic">◐</span>Оформление</button>
+  <div class="sidebar-note">Все источники — публичные.<br>Не требуется подписка.</div>
+ </div>
+</aside>
+<main class="main">
+ <header class="topbar"><a href="/" class="mobile-brand"><span class="brand-mark">с.</span> сводка</a><div class="date" id="dateText"></div><div class="top-actions">
+  <label class="search"><span>⌕</span><input id="search" type="search" placeholder="Поиск по подборке" aria-label="Поиск по подборке"></label>
+  <button id="themeMobile" class="icon-btn mobile-only" aria-label="Оформление">◐</button>
+  <button class="refresh" id="refresh"><span>↻</span><span class="refresh-label">Обновить</span></button>
+ </div></header>
+ <div class="content">
+  <div id="demoBanner" class="notice demo hidden">Демонстрационный режим · примеры карточек, не реальные новости</div>
+  <section class="intro"><div><div class="eyebrow" id="sectionEyebrow">ПЕРСОНАЛЬНАЯ ЛЕНТА</div><h1 id="pageTitle">Сегодня<span>.</span></h1><p id="subtitle">Самое интересное из твоих источников.</p></div><div class="update" id="update"></div></section>
+  <div class="mobile-tabs" id="mobileTabs" aria-label="Категории"></div>
+  <div id="periodBar" class="period-bar hidden" aria-label="Период афиши"></div>
+  <div class="tool-row"><div class="filters" id="filters"></div><div class="sort"><label for="sort">Сортировка</label><select id="sort"><option value="relevant">По интересам</option><option value="latest">По дате</option></select></div></div>
+  <div id="notice" class="notice hidden" role="status"></div>
+  <div id="layout" class="feed-layout"><section id="feed" aria-live="polite"></section><aside id="rail" class="rail"></aside></div>
+  <section id="sourcePanel" class="hidden"></section>
+  <footer class="footer">Сводка · источники указаны в каждой карточке. Данные могут обновляться с задержкой. Кино: TMDB, TVmaze (CC BY-SA). This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
+ </div>
+</main>
+</div>
+<nav class="bottom-nav" id="bottomNav" aria-label="Основная навигация"></nav>
+<div class="toast hidden" id="toast" role="status"></div>
+</body></html>
