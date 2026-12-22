@@ -1,6 +1,6 @@
 """Public and optional free-key source adapters. No vendor-paid APIs."""
 from __future__ import annotations
-import asyncio, json, os, re, time
+import asyncio, copy, json, os, re, time
 from datetime import timedelta
 from urllib.parse import urlsplit, urljoin
 from xml.etree import ElementTree as ET
@@ -8,7 +8,7 @@ import httpx
 from lxml import html as lx
 from .core import *
 
-UA=os.getenv("NEWS_USER_AGENT","MyNewsMiniapp/2.0 (personal news reader; limited requests)")
+UA=os.getenv("NEWS_USER_AGENT","MyNewsMiniapp/2.3 (personal news reader; limited requests)")
 def source(id,name,kind,topics,weight,url,**kw):
     return dict(id=id,name=name,kind=kind,topics=topics,weight=weight,url=url,**kw)
 
@@ -51,7 +51,31 @@ SOURCES=[
  source("seance_tg","Сеанс · Telegram","editorial",["movies"],.87,"https://t.me/s/seance_light",adapter="telegram"),
  source("ohmyshows_tg","Oh, my shows! · авторский канал","editorial",["series"],.70,"https://t.me/s/myshows_daily",adapter="telegram",editorial_hint="series"),
  source("tmdb","TMDB","aggregator",["movies","series"],.90,"https://api.themoviedb.org/3/discover/",adapter="tmdb",optional="TMDB_API_KEY"),
- source("tvmaze","TVmaze","aggregator",["series"],.83,"https://api.tvmaze.com/schedule/web",adapter="tvmaze")
+ source("tvmaze","TVmaze","aggregator",["series"],.83,"https://api.tvmaze.com/schedule/web",adapter="tvmaze"),
+ # 2.3 — public endpoints only. No required keys; slower independent sources
+ # have their own bounded polling interval so they do not burden each AI refresh.
+ source("ollama","Ollama · релизы","primary",["ai"],.96,"https://api.github.com/repos/ollama/ollama/releases",adapter="github",interval=10800),
+ source("vllm","vLLM · релизы","primary",["ai"],.96,"https://api.github.com/repos/vllm-project/vllm/releases",adapter="github",interval=10800),
+ source("lmstudio","LM Studio","primary",["ai"],.95,"https://lmstudio.ai/blog",adapter="site",pattern=r"^/blog/[^/]+/?$",interval=10800,detail_limit=4,list_date=True),
+ source("nvidia_dev","NVIDIA Developer Blog","primary",["ai"],.95,"https://developer.nvidia.com/blog/feed/",adapter="rss",interval=10800,feed_only=True),
+ source("simonw","Simon Willison","editorial",["ai"],.88,"https://simonwillison.net/atom/everything/",adapter="rss",interval=3600,feed_only=True),
+ source("kimi","Moonshot AI · Kimi","primary",["ai"],.96,"https://www.kimi.com/en/blog/",adapter="site",pattern=r"^/en/blog/[^/]+/?$",interval=10800,detail_limit=4,list_date=True),
+ source("hf_papers","Hugging Face · Daily Papers","aggregator",["ai"],.83,"https://huggingface.co/api/daily_papers",adapter="papers",interval=21600),
+ source("latent","Latent Space","editorial",["ai"],.85,"https://latent.space/feeds/no-ainews.xml",adapter="rss",interval=10800,feed_only=True),
+ source("bolshoi","Большой театр","primary",["afisha"],.98,"https://t.me/s/bolshoi_theatre",adapter="telegram",moscow=True,venue="Большой театр",interval=3600),
+ source("philarmonia","Московская филармония","primary",["afisha"],.97,"https://t.me/s/mosfilarmonia",adapter="telegram",moscow=True,interval=3600),
+ source("pushkin","Пушкинский музей","primary",["afisha"],.98,"https://t.me/s/TheArtsMuseum",adapter="telegram",moscow=True,venue="Пушкинский музей",interval=3600),
+ source("rusimp","Музей русского импрессионизма","primary",["afisha"],.98,"https://t.me/s/rusimp_museum",adapter="telegram",moscow=True,venue="Музей русского импрессионизма",interval=3600),
+ source("planetarium","Московский планетарий","primary",["afisha"],.98,"https://t.me/s/planetarium_mos",adapter="telegram",moscow=True,venue="Московский планетарий",interval=3600),
+ source("zaryadye","Парк Зарядье","primary",["afisha"],.97,"https://t.me/s/zaryadye_official",adapter="telegram",moscow=True,interval=3600),
+ source("okko","Okko Кино","primary",["movies","series"],.91,"https://t.me/s/okkomovies",adapter="telegram",platform=True,interval=21600),
+ source("start","START","primary",["movies","series"],.91,"https://t.me/s/start_shows",adapter="telegram",platform=True,interval=21600),
+ source("premier","PREMIER","primary",["movies","series"],.91,"https://t.me/s/premieronline",adapter="telegram",platform=True,interval=21600),
+ source("streamingverse","Into the streaming-verse","editorial",["movies","series"],.76,"https://t.me/s/streamingverse",adapter="telegram",interval=21600),
+ source("kinokotik","КиноКотик","editorial",["movies","series"],.76,"https://t.me/s/kinokotik",adapter="telegram",interval=21600),
+ source("myshows","MyShows · редакция","editorial",["series"],.86,"https://myshows.me/news/",adapter="site",pattern=r"^/news/\d+/[^/]+/?$",interval=21600,detail_limit=4),
+ source("timeout","Time Out Москва","editorial",["restaurants","city_life","afisha"],.78,"https://t.me/s/timeoutmoscow",adapter="telegram",moscow=True,interval=7200),
+ source("deptrans","Дептранс Москвы","primary",["city_life"],.91,"https://t.me/s/dtroad",adapter="telegram",moscow=True,transport=True,interval=7200)
 ]
 class SourceError(Exception): pass
 
@@ -63,6 +87,8 @@ def allowed_for(u,s):
 class Collector:
     def __init__(self,client,concurrency=8):
         self.client=client;self.sem=asyncio.Semaphore(concurrency);self.host_sems={};self.page_cache={};self.page_locks={}
+        # Bound entire adapters as well as requests. Wait for a slot before timing the HTTP operation.
+        self.source_sem=asyncio.Semaphore(6);self.topic_sems={};self.results={};self.host_cooldown={}
     async def get(self,url,s,params=None,headers=None):
         # A channel used for both movies and series is fetched only once during a refresh.
         if s.get("adapter")=="telegram" and params is None and headers is None:
@@ -72,7 +98,7 @@ class Collector:
                 raw=await self._get_uncached(url,s)
                 if len(raw)<1_500_000:
                     self.page_cache={k:v for k,v in self.page_cache.items() if time.monotonic()-v[0]<120}
-                    if len(self.page_cache)>=16:self.page_cache.pop(next(iter(self.page_cache)))
+                    if len(self.page_cache)>=24:self.page_cache.pop(next(iter(self.page_cache)))
                     self.page_cache[url]=(time.monotonic(),raw)
                 return raw
         return await self._get_uncached(url,s,params,headers)
@@ -81,10 +107,15 @@ class Collector:
         next_url=url
         for _ in range(3):
             if not allowed_for(next_url,s):raise SourceError("redirect outside source domain")
-            async with self.host_sems.setdefault(domain(next_url),asyncio.Semaphore(2)),self.sem:
+            async with self.host_sems.setdefault(domain(next_url),asyncio.Semaphore(2)),self.sem,asyncio.timeout(15):
+                if self.host_cooldown.get(domain(next_url),0)>time.monotonic():raise SourceError("HTTP 429: временно отложено")
                 async with self.client.stream("GET",next_url,params=params,headers=headers) as r:
                     if r.status_code in {301,302,303,307,308}:
                         next_url=urljoin(str(r.url),r.headers.get("location",""));params=None;continue
+                    if r.status_code==429:
+                        try:delay=max(60,min(3600,int(r.headers.get("retry-after","300"))))
+                        except ValueError:delay=300
+                        self.host_cooldown[domain(next_url)]=time.monotonic()+delay
                     if r.status_code!=200:raise SourceError(f"HTTP {r.status_code}")
                     chunks=[];size=0
                     async for chunk in r.aiter_bytes():
@@ -132,14 +163,40 @@ def place_of(r):
     return loc.get("name",""),str(addr or "")
 
 def make_checked(topic,s,title,url,**fields):
-    txt=title+" "+plain(fields.get("text"))+" "+fields.get("place","")+" "+fields.get("address","")
+    title=plain(title)
+    for k in ("place","address"):fields[k]=plain(fields.get(k))
+    venue=fields["place"]+" "+fields["address"]
+    if topic in ("afisha","restaurants","city_life") and match(venue,OTHER_CITY) and not match(venue,Moscow):return None
+    txt=title+" "+plain(fields.get("text"))+" "+venue
     if not relevant(topic,txt,moscow=s.get("moscow",False),primary=s["kind"]=="primary"):return None
+    if topic=="city_life" and s.get("transport") and not (match(txt,TRANSPORT_CHANGE) and match(txt,["нов*","откро*","откры*","запуст*","измен*","перекро*","перекры*","огранич*","закро*","закры*","ремонт*","возобнов*","продл*"])):return None
+    if topic=="ai" and s.get("id")=="nvidia_dev" and not match(txt,AI_TERMS):return None
+    if topic=="afisha" and fields.get("extra",{}).get("ticket_notice"):
+        if not ticket_notice_fresh(fields.get("published"),fields["extra"]):return None
+        return make_item(topic,s,title,url,**fields)
     if topic in ("movies","series"):
         kind=film_editorial_kind(topic,txt,s.get("editorial_hint"))
+        if s.get("platform") and not film_noise(txt):
+            # Platform teasers often say "с 5 января" rather than "выйдет".
+            # Only treat as upcoming when title/type and clear forward date coexist.
+            if kind is None and match(txt,SERIES_TERMS if topic=="series" else FILM_TERMS) and match(txt,["смотрите","смотреть","премьер*"]):
+                hits=set(re.findall(r"\bс\s+(\d{1,2})\s+("+"|".join(MONTHS)+r")\b",txt.lower()))
+                pub=fields.get("published")
+                if len(hits)==1 and pub:
+                    day,month=next(iter(hits));pub=pub.astimezone(MSK)
+                    for year in (pub.year,pub.year+1):
+                        try:release=datetime(year,MONTHS[month],int(day),tzinfo=MSK)
+                        except ValueError:continue
+                        if pub.date()<release.date() and now().astimezone(MSK).date()<release.date() and (release-pub).days<=60:
+                            kind="upcoming";break
         if not kind or not editorial_fresh(fields.get("published")):return None
+        if s.get("platform") and kind not in ("release","upcoming"):return None
         fields.setdefault("extra",{}).update(content_kind="editorial",editorial_kind=kind,editorial_label=FILM_KIND_LABEL[kind],date_note="Дата публикации, а не премьеры")
         # Recommendations can include films of any release year. Never infer title ratings.
         fields["genres"]=[FILM_KIND_LABEL[kind]]
+        if s.get("platform"):
+            fields["extra"].update(platform_announcement=True,editorial_label="Анонс площадки" if kind=="upcoming" else "Новинка площадки")
+        if topic=="series" and match(txt,NEW_SEASON):fields["extra"]["new_season"]=True
     elif not fresh(topic,fields.get("published"),fields.get("start"),fields.get("end")):
         if not (topic=="restaurants" and s.get("current_list") and not fields.get("published")):return None
         fields.setdefault("extra",{})["date_note"]="В разделе новых заведений; дата открытия не указана"
@@ -153,12 +210,28 @@ def telegram_event_date(text,published):
     pattern=r"(?<!\d)(\d{1,2})\s+("+"|".join(MONTHS)+r")(?:\s+(20\d{2}))?\s*[,—–-]?\s*(?:в\s+)?([01]?\d|2[0-3]):([0-5]\d)\b"
     hits=set(re.findall(pattern,text.lower()))
     if len(hits)!=1:return None
+    # A single date accompanying a sale/registration launch need not be the show date.
+    if is_ticket_notice(text):return None
     day,month,year,hour,minute=next(iter(hits));pub=published.astimezone(MSK)
     for y in ([int(year)] if year else [pub.year,pub.year+1]):
         try:d=datetime(y,MONTHS[month],int(day),int(hour),int(minute),tzinfo=MSK)
         except ValueError:continue
         if d.date()<pub.date() or (d-pub).days>60:continue
         return d
+    return None
+
+def telegram_sale_date(text,published):
+    if not published:return None
+    # Parse only opening language immediately before an explicit date and time.
+    opening=r"(?:старт продаж|начало продаж|продажа билетов (?:начн[её]тся|откроется)|билеты поступят в продажу|регистрация (?:начн[её]тся|откроется))"
+    dates=r"(\d{1,2})\s+("+"|".join(MONTHS)+r")(?:\s+(20\d{2}))?\s*[,—–-]?\s*(?:в\s+)?([01]?\d|2[0-3]):([0-5]\d)\b"
+    hits=set(re.findall(opening+r"\s*[:—–-]?\s*"+dates,text.lower()))
+    if len(hits)!=1:return None
+    day,month,year,hour,minute=next(iter(hits));pub=published.astimezone(MSK)
+    for y in ([int(year)] if year else [pub.year,pub.year+1]):
+        try:d=datetime(y,MONTHS[month],int(day),int(hour),int(minute),tzinfo=MSK)
+        except ValueError:continue
+        if pub.date()<=d.date() and (d-pub).days<=60:return d
     return None
 
 def ticket_link_from_text(txt):
@@ -190,12 +263,16 @@ def event_fields(record,base):
     if any(v in str(record.get("eventStatus","")).lower() for v in ("cancelled","canceled","postponed")):return None
     return dict(start=start,end=end,price=price,extra=extra)
 
-def telegram_items(raw,s,topic):
-    doc=tree(raw);out=[]
-    for msg in doc.xpath('//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message ")]'):
+def telegram_items(raw,s,topic,cancelled=None,diagnostics=None):
+    doc=tree(raw);out=[];invalid=set();scanned=0;ads=0
+    messages=doc.xpath('//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message ")]')
+    if not messages and s.get("interval"):raise SourceError("Нет публичной ленты сообщений / требуется проверка разметки")
+    for msg in messages:
         txt=first(msg.xpath('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_text ")]'))
         if txt is None:continue
         text=node_text(txt); published=dt(first(msg.xpath('.//time/@datetime')))
+        if published and now()-timedelta(days=14)<=published<=now()+timedelta(minutes=10):
+            scanned+=1;ads+=match(text,AD)
         post=msg.get("data-post") or ""
         permalink=first(msg.xpath('.//a[contains(@class,"tgme_widget_message_date")]/@href'))
         url=safe_url(permalink or ("https://t.me/"+post if post else ""))
@@ -205,16 +282,36 @@ def telegram_items(raw,s,topic):
         # A Telegram timestamp is publication time, never an event date.
         extra={};start=None
         if topic=="afisha":
-            start=telegram_event_date(text,published)
-            if start and not event_in_window(start,None):continue
+            if event_cancelled(text):
+                # Only invalidate the cancellation post itself and a single, explicitly
+                # labelled original announcement on the very same Telegram channel.
+                invalid.add(canonical(url))
+                channel=urlsplit(url).path.strip("/").split("/")[0].lower()
+                linked=set()
+                for a in txt.xpath(".//a[@href]"):
+                    u=safe_url(a.get("href"));p=urlsplit(u).path.strip("/").split("/")
+                    if domain(u)=="t.me" and len(p)==2 and p[0].lower()==channel and p[1].isdigit() and match(node_text(a),["анонс*","пост","мероприяти*","концерт*","спектакл*","выставк*"]):
+                        linked.add(canonical(u))
+                if len(linked)==1:invalid.update(linked)
+                continue
+            if s["kind"]=="primary" and is_ticket_notice(text):
+                extra["ticket_notice"]=True
+                extra["date_note"]="Объявление организатора о продаже / регистрации; наличие билетов не проверено"
+                sale=telegram_sale_date(text,published)
+                if sale:extra["ticket_sale_at"]=iso(sale)
+            else:
+                start=telegram_event_date(text,published)
+                if start and not event_in_window(start,None):continue
             if start:extra["date_note"]="Дата и время указаны в публикации; проверьте оригинал"
-            else:extra["date_note"]="Дата мероприятия не подтверждена; проверьте оригинал"
+            elif not extra.get("ticket_notice"):extra["date_note"]="Дата мероприятия не подтверждена; проверьте оригинал"
             ticket=ticket_link_from_text(txt)
             if ticket:extra["ticket_url"]=ticket
-        item=make_checked(topic,s,shorten(text,125),url,text=text,published=published,image=m.group(1) if m else "",start=start,extra=extra)
+        item=make_checked(topic,s,shorten(text,125),url,text=text,published=published,image=m.group(1) if m else "",start=start,extra=extra,place=s.get("venue","") if topic=="afisha" else "")
         if item:
             out.append(item)
-    return sorted(out,key=lambda x:x["published"] or "",reverse=True)[:12]
+    if cancelled is not None:cancelled.update(invalid)
+    if diagnostics is not None:diagnostics.update(scanned=scanned,ad_excluded=ads)
+    return sorted((i for i in out if canonical(i["url"]) not in invalid),key=lambda x:x["published"] or "",reverse=True)[:12]
 
 def rss_entries(raw):
     root=ET.fromstring(raw)
@@ -222,35 +319,42 @@ def rss_entries(raw):
     for e in root.iter():
         if local(e.tag) not in {"item","entry"}:continue
         def value(*keys):
-            for child in e:
-                if local(child.tag) in keys:return "".join(child.itertext()).strip()
+            for key in keys:
+                for child in e:
+                    if local(child.tag)==key:
+                        v="".join(child.itertext()).strip()
+                        if v:return v
             return ""
         link=value("link")
         if not link:
             link=next((x.get("href","") for x in e if local(x.tag)=="link" and x.get("rel","alternate")=="alternate"),"")
         image=next((x.get("url","") for x in e.iter() if local(x.tag) in {"thumbnail","content","enclosure"} and x.get("url") and (x.get("medium")=="image" or "image" in x.get("type","") or local(x.tag)=="thumbnail")),"")
-        yield dict(title=plain(value("title")),url=link,text=plain(value("encoded","description","summary","content")),published=dt(value("pubdate","published","updated","date")),image=image)
+        # An Atom <updated> field alone doesn't prove the original publication date.
+        yield dict(title=plain(value("title")),url=link,text=plain(value("encoded","description","summary","content")),published=dt(value("pubdate","published","date")),updated=dt(value("updated")),image=image)
 
 async def rss(c,s,topic):
     try:
         raw=await c.get(s["url"],s)
         entries=list(rss_entries(raw))
-    except (SourceError,ET.ParseError,httpx.HTTPError):
+    except (SourceError,ET.ParseError,httpx.HTTPError,TimeoutError):
         if s.get("fallback"):return await site(c,s,topic,s["fallback"])
         raise
-    entries=[e for e in entries if e["title"] and allowed_for(e["url"],s) and fresh(topic,e["published"])]
+    entries=[e for e in entries if e["title"] and allowed_for(e["url"],s)]
     # enrich a few candidate articles if feed only has teaser; individual failures don't discard a dated item.
-    entries.sort(key=lambda e:e["published"],reverse=True)
+    dated=sorted((e for e in entries if fresh(topic,e["published"])),key=lambda e:e["published"],reverse=True)
+    unknown=sorted((e for e in entries if not e["published"] and fresh(topic,e["updated"])),key=lambda e:e["updated"],reverse=True)
     async def enrich(e):
-        if len(e["text"])<350:
+        e.pop("updated",None)
+        if not s.get("feed_only") and (not e["published"] or len(e["text"])<350):
             try:
                 doc=tree(await c.get(e["url"],s))
                 d=extract_article(doc,e["url"])
                 if len(d["text"])>len(e["text"]):e["text"]=d["text"]
                 if not e["image"]:e["image"]=d["image"]
+                if not e["published"]:e["published"]=d["published"]
             except Exception:pass
         return make_checked(topic,s,**e)
-    return [i for i in await asyncio.gather(*(enrich(e) for e in entries[:12])) if i]
+    return [i for i in await asyncio.gather(*(enrich(e) for e in dated[:12]+([] if s.get("feed_only") else unknown[:max(0,min(3,12-len(dated)))]))) if i]
 
 def extract_article(doc,url):
     records=jsonld(doc)
@@ -259,7 +363,7 @@ def extract_article(doc,url):
     title=plain(r.get("headline") or r.get("name") or meta(doc,"og:title","twitter:title") or (node_text(headings[0]) if headings else ""))
     published=dt(r.get("datePublished") or meta(doc,"article:published_time","datePublished","date","date_published"))
     if not published:
-        published=dt(first(doc.xpath('//time[@datetime]/@datetime')))
+        published=dt(first(doc.xpath('//time[@datetime and (@itemprop="datePublished" or @pubdate)]/@datetime')))
     body=r.get("articleBody") or ""
     if not body:
         ps=doc.xpath("//article//p | //main//p")
@@ -270,7 +374,7 @@ def extract_article(doc,url):
     if ef is None:ef=dict(start=None,end=None,price="",extra={});published=None
     return dict(title=title,url=url,text=text,image=safe_url(image_of(r) or meta(doc,"og:image","twitter:image"),url),published=published,place=place,address=address,**ef)
 
-async def site(c,s,topic,url=None):
+async def site(c,s,topic,url=None,cancelled=None,diagnostics=None):
     url=url or s["url"]
     raw=await c.get(url,s);doc=tree(raw);found=[]
     # Structured listing data first.
@@ -280,7 +384,9 @@ async def site(c,s,topic,url=None):
         if not allowed_for(u,s):continue
         place,address=place_of(r)
         ef=event_fields(r,u)
-        if ef is None:continue
+        if ef is None:
+            if cancelled is not None:cancelled.add(canonical(u))
+            continue
         item=make_checked(topic,s,plain(r.get("name")),u,text=plain(r.get("description")),image=safe_url(image_of(r),url),published=dt(r.get("datePublished")),place=place,address=address,**ef)
         if item:found.append(item)
     # Fetch real article details, not generic navigation links. Prefer headline anchors.
@@ -295,29 +401,51 @@ async def site(c,s,topic,url=None):
         seen.add(canonical(u))
         # Headline is a prefilter only for city topics, not a hard exclusion for primary AI.
         priority=2 if relevant(topic,title,moscow=s.get("moscow",False),primary=s["kind"]=="primary") else 0
-        candidates.append((priority,u,title))
+        listed=None
+        if s.get("list_date"):
+            dates=set(re.findall(r"(?<!\d)20\d{2}-\d{2}-\d{2}(?!\d)",node_text(a)))
+            dates.update(x for x in a.xpath(".//time/@datetime") if dt(x))
+            if len(dates)==1:listed=dt(next(iter(dates)))
+        candidates.append((priority,u,title,listed))
     candidates.sort(key=lambda a:a[0],reverse=True)
+    detail_errors=0;detail_ok=0
     async def fetch(one):
-        _,u,title=one
+        nonlocal detail_errors,detail_ok
+        _,u,title,listed=one
         try:
-            d=extract_article(tree(await c.get(u,s)),u)
+            detail=tree(await c.get(u,s))
+            detail_ok+=1
+            if topic=="afisha" and any(event_record(r) and event_fields(r,u) is None for r in jsonld(detail)):
+                if cancelled is not None:cancelled.add(canonical(u))
+                return None
+            d=extract_article(detail,u)
             d["title"]=d["title"] or title
+            if listed and not d["published"]:d["published"]=listed
             # A curated new-place listing is explicitly current even without opening date.
             if s.get("current_list") and topic=="restaurants" and not d["published"]:
                 d["text"]=d["text"] or title
                 if not relevant(topic,d["title"]+" "+d["text"],moscow=True):
                     d["text"]="Ресторан / заведение из раздела новых мест. "+d["text"]
             return make_checked(topic,s,**d)
-        except (SourceError,httpx.HTTPError,ValueError,TypeError,KeyError):return None
-    result=await asyncio.gather(*(fetch(x) for x in candidates[:7]))
+        except (SourceError,httpx.HTTPError,ValueError,TypeError,KeyError,TimeoutError):
+            detail_errors+=1
+            return None
+    result=await asyncio.gather(*(fetch(x) for x in candidates[:s.get("detail_limit",7)]))
     found.extend(x for x in result if x)
+    if diagnostics is not None:diagnostics["partial_errors"]=detail_errors
+    if detail_errors and not detail_ok and not found:raise SourceError("All article details failed")
     if not candidates and not found:raise SourceError("No matching listing links; parser may need review")
     return found
 
-async def kudago(c,s,topic):
+async def kudago(c,s,topic,diagnostics=None):
     at=now();out=[]
     for page in (1,2):
-        data=await c.json(s["url"],s,dict(fields="id,title,dates,place,site_url,images,description,price,is_free,categories,publication_date",location="msk",actual_since=int(at.timestamp()),actual_until=int((at+timedelta(days=7)).timestamp()),page_size=60,page=page,expand="place",text_format="plain"))
+        try:
+            data=await c.json(s["url"],s,dict(fields="id,title,dates,place,site_url,images,description,price,is_free,categories,publication_date",location="msk",actual_since=int(at.timestamp()),actual_until=int((at+timedelta(days=7)).timestamp()),page_size=60,page=page,expand="place",text_format="plain"))
+        except (SourceError,httpx.HTTPError,TimeoutError,ValueError):
+            if not out:raise
+            if diagnostics is not None:diagnostics["partial_errors"]=diagnostics.get("partial_errors",0)+1
+            break
         for e in data.get("results",[]):
             dates=[(dt(d.get("start")),dt(d.get("end"))) for d in e.get("dates") or []]
             valid=[(a,b) for a,b in dates if event_in_window(a,b,at)]
@@ -344,13 +472,18 @@ async def timepad(c,s,topic):
         if item:out.append(item)
     return out
 
-async def tmdb(c,s,topic):
+async def tmdb(c,s,topic,diagnostics=None):
     key=os.getenv("TMDB_API_KEY","").strip();kind="movie" if topic=="movies" else "tv"
     at=now();start=(at-timedelta(days=183)).date().isoformat();end=at.date().isoformat()
     datekey="primary_release_date" if kind=="movie" else "first_air_date"
     out=[]
     for sort,page,min_votes in (("popularity.desc",1,30 if kind=="movie" else 10),("vote_average.desc",1,100 if kind=="movie" else 30),("popularity.desc",2,30 if kind=="movie" else 10)):
-        data=await c.json(s["url"]+kind,s,{"api_key":key,"language":"ru-RU","sort_by":sort,datekey+".gte":start,datekey+".lte":end,"vote_count.gte":min_votes,"include_adult":"false","page":page})
+        try:
+            data=await c.json(s["url"]+kind,s,{"api_key":key,"language":"ru-RU","sort_by":sort,datekey+".gte":start,datekey+".lte":end,"vote_count.gte":min_votes,"include_adult":"false","page":page})
+        except (SourceError,httpx.HTTPError,TimeoutError,ValueError):
+            if not out:raise
+            if diagnostics is not None:diagnostics["partial_errors"]=diagnostics.get("partial_errors",0)+1
+            continue
         for e in data.get("results",[]):
             d=dt(e.get("release_date") or e.get("first_air_date"));rating=e.get("vote_average") or 0
             if not fresh(topic,d) or rating<6.2:continue
@@ -360,7 +493,7 @@ async def tmdb(c,s,topic):
             if item:out.append(item)
     return out
 
-async def tvmaze(c,s,topic):
+async def tvmaze(c,s,topic,diagnostics=None):
     at=now();date=at.astimezone(MSK).date()
     # Global streaming plus two broadcast schedules. Discover season premieres as well as brand-new shows.
     countries=[v.strip().upper() for v in os.getenv("TVMAZE_COUNTRIES","US,GB").split(",") if re.fullmatch(r"[A-Za-z]{2}",v.strip())][:3]
@@ -369,6 +502,7 @@ async def tvmaze(c,s,topic):
     results=await asyncio.gather(*requests,return_exceptions=True)
     successes=[x for x in results if isinstance(x,list)]
     if not successes:raise SourceError("TVmaze schedules unavailable")
+    if diagnostics is not None:diagnostics["partial_errors"]=len(results)-len(successes)
     data=[e for group in successes for e in group if isinstance(e,dict)]
     out=[];seen=set()
     for ep in data:
@@ -392,22 +526,76 @@ async def tvmaze(c,s,topic):
         if item:out.append(item)
     return out
 
+async def github(c,s,topic):
+    data=await c.json(s["url"],s,{"per_page":10},{"Accept":"application/vnd.github+json"})
+    if not isinstance(data,list):raise SourceError("Unexpected GitHub releases response")
+    out=[]
+    for e in data:
+        if not isinstance(e,dict) or e.get("draft") or e.get("prerelease"):continue
+        d=dt(e.get("published_at"));url=safe_url(e.get("html_url"))
+        if not fresh(topic,d) or domain(url)!="github.com":continue
+        repo=s["url"].split("/repos/",1)[-1].removesuffix("/releases")
+        if not urlsplit(url).path.lower().startswith("/"+repo.lower()+"/releases/tag/"):continue
+        name=plain(e.get("name") or e.get("tag_name"))
+        if not name:continue
+        title=s["name"].split(" ·",1)[0]+" — релиз "+name
+        body=plain(e.get("body"))
+        # Preserve source wording; don't mistake prereleases or commit dates for releases.
+        item=make_checked(topic,s,title,url,text=body,published=d,extra={"release_label":"Стабильный релиз"})
+        if item:out.append(item)
+    return out[:8]
+
+async def papers(c,s,topic):
+    data=await c.json(s["url"],s,{"limit":25,"sort":"trending"})
+    if not isinstance(data,list):raise SourceError("Unexpected Daily Papers response")
+    out=[]
+    for row in data:
+        if not isinstance(row,dict):continue
+        paper=row.get("paper") or {}
+        if not isinstance(paper,dict):continue
+        id=str(paper.get("id",""))
+        if not re.fullmatch(r"\d{4}\.\d{4,5}(?:v\d+)?",id):continue
+        d=dt(paper.get("publishedAt"))
+        title=plain(paper.get("title"));body=plain(paper.get("summary"))
+        if not title or not match(title+" "+body,AI_INTEREST) or not match(title+" "+body,AI_TERMS):continue
+        if not fresh(topic,d):continue
+        item=make_item(topic,s,title,"https://huggingface.co/papers/"+id,text=body,published=d,extra={"research_paper":True},genres=["Исследования"])
+        if item:out.append(item)
+    return out[:8]
+
 async def collect_one(c,s,topic):
-    t=time.monotonic()
+    queued=time.monotonic()
     if s.get("optional") and not os.getenv(s["optional"],"").strip():
         return [],{"id":s["id"],"name":s["name"],"state":"optional","detail":"Не задан необязательный ключ","found":0,"ms":0}
-    try:
-        adapter=s["adapter"]
-        async with asyncio.timeout(27):
-            if adapter=="telegram":items=telegram_items(await c.get(s["url"],s),s,topic)
+    cancelled=set();diagnostics={}
+    key=(s["id"],topic)
+    memo=c.results.get(key)
+    if memo and memo[0]>time.monotonic():
+        items,st=copy.deepcopy(memo[1:])
+        st["reused"]=True;st["queue_ms"]=0;st["ms"]=0
+        items=[i for i in items if item_fresh(i)]
+        st["found"]=len(items)
+        return items,st
+    async with c.topic_sems.setdefault(topic,asyncio.Semaphore(2)),c.source_sem:
+        t=time.monotonic()
+        try:
+            adapter=s["adapter"]
+            # Each individual HTTP request has a deadline AFTER its network slot is acquired.
+            # Adapters have bounded numbers of requests; queued work is not discarded due to wait.
+            if adapter=="telegram":items=telegram_items(await c.get(s["url"],s),s,topic,cancelled,diagnostics)
             elif adapter=="rss":items=await rss(c,s,topic)
-            elif adapter=="site":items=await site(c,s,topic)
+            elif adapter=="site":items=await site(c,s,topic,cancelled=cancelled,diagnostics=diagnostics)
+            elif adapter in ("kudago","tmdb","tvmaze"):items=await globals()[adapter](c,s,topic,diagnostics=diagnostics)
             else:items=await globals()[adapter](c,s,topic)
-        status="ok" if items else "empty"
-        detail="Подходящие материалы" if items else "Нет подходящих материалов / требуется проверка парсера"
-    except Exception as e:
-        items=[];status="error";detail=str(e)[:150] if isinstance(e,SourceError) else type(e).__name__
-    return items,{"id":s["id"],"name":s["name"],"state":status,"detail":detail,"found":len(items),"ms":round((time.monotonic()-t)*1000)}
+            status="ok" if items else "error" if diagnostics.get("partial_errors") else "empty"
+            detail="Подходящие материалы" if items else "Нет подходящих материалов / требуется проверка парсера"
+            if diagnostics.get("partial_errors"):detail+="; неполная загрузка: "+str(diagnostics["partial_errors"])+" ошибок"
+        except Exception as e:
+            items=[];status="error";detail=str(e)[:150] if isinstance(e,SourceError) else type(e).__name__
+        st={"id":s["id"],"name":s["name"],"state":status,"detail":detail,"found":len(items),"ms":round((time.monotonic()-t)*1000),"queue_ms":round((t-queued)*1000),"cancelled_urls":sorted(cancelled),**diagnostics}
+        delay=(min(s.get("interval",1800),1800) if status=="error" or diagnostics.get("partial_errors") else s.get("interval",0))
+        if delay:c.results[key]=(time.monotonic()+delay,copy.deepcopy(items),copy.deepcopy(st))
+        return items,st
 
 async def enrich_tmdb(c,items,topic):
     s=next(x for x in SOURCES if x["id"]=="tmdb")
