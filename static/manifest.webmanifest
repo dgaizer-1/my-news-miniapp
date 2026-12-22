@@ -1,1 +1,25 @@
-{"name": "Сводка — Моя подборка", "short_name": "Сводка", "lang": "ru", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#f4f3ed", "theme_color": "#f4f3ed", "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"}, {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}
+{
+  "name": "Сводка — Моя подборка",
+  "short_name": "Сводка",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f3ed",
+  "theme_color": "#f4f3ed",
+  "icons": [
+    {
+      "src": "/static/icon-192.png?v=2.1.1",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icon-512.png?v=2.1.1",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "id": "/"
+}
