@@ -10,3 +10,16 @@
 @media(max-width:680px){.period-bar{padding:9px;margin-bottom:12px}.period-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:3px}.period-chip{font-size:11px;padding:8px 9px}.period-hint{font-size:11px}.section-head{margin:19px 0 10px}}
 
 .day-empty{font-size:13px;color:var(--muted);padding:10px 13px;border:1px dashed var(--line);border-radius:11px}.session-line{padding:4px 0;color:var(--muted);font-size:12px}
+
+.loading-line{height:5px;width:min(220px,70%);margin:18px auto 0;border-radius:20px;overflow:hidden;background:var(--line,#d6dfcc);position:relative}.loading-line:after{content:'';position:absolute;inset:0 auto 0 0;width:38%;background:#60876c;border-radius:20px;animation:loadingSlide 1.5s ease-in-out infinite}@keyframes loadingSlide{0%{transform:translateX(-100%)}100%{transform:translateX(265%)}}@media(prefers-reduced-motion:reduce){.loading-line:after{animation:none}}
+
+/* More topic filters without consuming half of a phone screen. */
+@media(max-width:700px){
+ .tool-row{flex-wrap:wrap;gap:8px;align-items:center}
+ .filters{flex:1 0 100%;min-width:0;max-width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:3px;scroll-padding-inline:6px}
+ .filters::-webkit-scrollbar{display:none}
+ .filters .chip{flex:none;white-space:nowrap;font-size:12px;padding:8px 11px}
+ .tool-row .sort{margin-left:auto}
+ .source-card{flex-wrap:wrap}
+ .source-card .stat{text-align:left;flex:1 0 100%;font-size:12px}
+}
