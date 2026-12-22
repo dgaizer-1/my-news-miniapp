@@ -78,27 +78,33 @@ def match(t,patterns):
 
 POLITICS=["сво","спецопераци*","минобороны","госдума","всу","обстрел*","боеприпас*","мобилизаци*"]
 AD=["промокод","розыгрыш","ваканси*","ищем сотрудников","рекламный пост","реклама","партнерский материал","erid"]
-AI_TERMS=["ai","llm","gpt*","claude","openai","anthropic","gemini","deepseek","qwen","llama","mistral","нейросет*","искусственный интеллект","ии","модел*","machine learning","model","models","agent*","агент*","inference","gpu","rag","hugging face","benchmark*","бенчмарк*"]
+AI_TERMS=["ai","llm","gpt*","claude","openai","anthropic","gemini","deepseek","qwen","llama","mistral","нейросет*","искусственный интеллект","ии","модел*","machine learning","model","models","agent*","агент*","inference","gpu","rag","hugging face","benchmark*","бенчмарк*","cuda","ollama","lm studio","vllm","kimi","llm serving","mlx","gguf","kv cache"]
 AI_SIGNAL=["release*","introduc*","launch*","announc*","update*","new","research","benchmark*","open source","open weights","available","agent*","api","релиз*","анонс*","запуст*","представ*","выш*","обнов*","нов*","исследован*","доступ*","бенчмарк*"]
 AI_INTEREST=["agent*","агент*","open source","open weights","открыт*","local","локальн*","inference","gpu","rag","fine tuning","fine-tun*","enterprise","корпоративн*","b2b","api","модел*","model*","benchmark*"]
 Moscow=["москва","москве","москвы","московск*","мск","moscow","msk","патриарш*","хамовник*","арбат*","тверск*","вднх","зарядье","покровк*","пятницк*","останкин*","чистые пруды","китай город","даниловск*"]
-OTHER_CITY=["в санкт петербурге","в петербурге","в казани","в сочи","в екатеринбурге","в новосибирске","в краснодаре","в нижнем новгороде","в калининграде"]
+OTHER_CITY=["санкт петербург","санкт петербурге","петербург","петербурге","петербурга","спб","казань","казани","сочи","екатеринбург","екатеринбурге","новосибирск","новосибирске","краснодар","краснодаре","нижний новгород","нижнем новгороде","калининград","калининграде","самара","самаре","ростов на дону","ростове на дону","уфа","уфе","пермь","перми","воронеж","воронеже","минск","минске"]
 EVENT=["выстав*","концерт*","фестиваль*","спектак*","театр*","балет*","опера","экскурс*","лекци*","мастер класс","джаз","кинопоказ*","ярмарк*","маркет","стендап*","перформанс*","выходн*"]
 RESTAURANT=["ресторан*","кафе","кофейн*","бар","бары","бистро","шеф*","бранч*","гастроном*","меню","кухня"]
-CITY=["парк*","музе*","выстав*","набережн*","маршрут*","пространств*","городск*","каток","ярмарк*","сквер*","архитектур*","экскурс*","благоустройств*","площадк*","откры*"]
+CITY=["парк*","музе*","выстав*","набережн*","маршрут*","пространств*","городск*","каток","ярмарк*","сквер*","архитектур*","экскурс*","благоустройств*","площадк*","откры*","метро","трамва*","транспорт*","станци*","перекрыт*","движение","маршрут*"]
 
 FILM_TERMS=["фильм*","кинопрокат*","кино","кинопремьер*","картина","картин*","кинолент*","полнометраж*","документальн*","фестивал*","кинематограф*","movie*","film*"]
 SERIES_TERMS=["сериал*","сезон*","мини сериал","эпизод*","серии","серия","series","season*","episode*"]
-FILM_NOISE=["мем*","слух*","личная жизнь","день рождения","кассовые сборы","кастинг","съёмки начались","съемки начались","папарацци","интервью","розыгрыш","скачать бесплатно","торрент*","утечка*","слив*","реакция фанатов"]
+FILM_NOISE=["мем*","слух*","личная жизнь","день рождения","кассовые сборы","кастинг","съёмки начались","съемки начались","папарацци","интервью","розыгрыш","скачать бесплатно","торрент*","утечка*","слив*","реакция фанатов","красная дорожка","красной дорожке","на красной дорожке","звезды на премьере","звезды на красной дорожке"]
 FILM_REVIEW=["рецензи*","обзор*","разбор*","впечатлени*","понравил*","досмотрел*","посмотрел*","review*","критик*","советуемкино"]
 FILM_REC=["что посмотреть","что смотреть","советуем*","рекоменду*","советую","подборк*","лучшие фильмы","лучшие сериалы","посмотрите","стоит посмотреть","what to watch","recommend*","чтопосмотреть","ктопосмотрел","кп чтопосмотреть"]
 FILM_UPCOMING=["выйдет","выйдут","выходит","премьера состоится","предстоящ*","ожидаем*","скоро выйдет","в прокат выйдет","премьера в","премьеры месяца","премьеры недели","в прокат","coming soon","upcoming"]
 FILM_RELEASE=["премьер*","вышел","вышла","вышли","уже доступен","уже доступна","уже доступны","новинк*","в кинотеатрах","на стримингах","на экранах","now streaming","release*","premiere*"]
 FILM_KIND_LABEL={"recommendation":"Что посмотреть","review":"Рецензия","upcoming":"Анонс премьеры","release":"Новости премьеры"}
+NEW_SEASON=["новый сезон","нового сезона","новом сезоне","новые сезоны","второй сезон","третьего сезона","финальный сезон","season premiere","new season"]
 FILM_EDITORIAL_MAX_AGE=14
 
+def film_noise(text):
+    # Don't discard editorial recommendations explicitly labelled spoiler-free.
+    body=re.sub(r"\bбез\s+спойлер\w*", "", " ".join(words(text)))
+    return match(body,FILM_NOISE+AD+["спойлер*"])
+
 def film_editorial_kind(topic,text,hint=None):
-    if topic not in ("movies","series") or match(text,FILM_NOISE+AD):return None
+    if topic not in ("movies","series") or film_noise(text):return None
     film=match(text,FILM_TERMS);series=match(text,SERIES_TERMS)
     # "кино" alone is a weak signal when a series is explicitly discussed.
     if topic=="movies":
@@ -106,22 +112,49 @@ def film_editorial_kind(topic,text,hint=None):
         if not film:return None
     elif not series:
         if hint!="series" or film:return None
+    # Explicit future release is not a recommendation to watch it immediately.
+    if match(text,["выйдет","выйдут","скоро выйдет","премьера состоится","предстоящ*","coming soon"]):return "upcoming"
     if match(text,FILM_REC):return "recommendation"
     if match(text,FILM_REVIEW):return "review"
+    if match(text,["вышел","вышла","вышли","уже доступен","уже доступна","уже доступны","now streaming"]):return "release"
     if match(text,FILM_UPCOMING):return "upcoming"
-    if match(text,FILM_RELEASE):return "release"
+    if match(text,FILM_RELEASE) and not match(text,["трейлер","тизер"]):return "release"
     return None
 
 def editorial_fresh(published,at=None):
     at=at or now()
     return bool(published and at-timedelta(days=FILM_EDITORIAL_MAX_AGE)<=published<=at+timedelta(minutes=10))
 
+TICKET_OPEN=["старт продаж","начало продаж","открывается продажа","открылась продажа","открываем продажу","открыли продажу","началась продажа","начинается продажа","продажа билетов начнется","продажа билетов открывается","продажа билетов откроется","билеты поступят в продажу","билеты поступили в продажу","поступили в продажу билеты","открытие регистрации","регистрация начнется","регистрация открыта","открыта регистрация","старт регистрации","график продаж","продолжается продажа билетов","билеты поступают в продажу","новая партия билетов"]
+TICKET_CLOSED=["билеты распроданы","все билеты проданы","билетов нет","регистрация закрыта","sold out"]
+TRANSPORT_CHANGE=["открытие станции","новая станция","новые станции","открыли станцию","станци*","маршрут*","перекрыт*","перекрыва*","движение","ограничен*","метро","трамва*","мцд","мцк","транспорт*"]
+
+def is_ticket_notice(text):
+    return match(text,TICKET_OPEN) and not match(text,TICKET_CLOSED) and not event_cancelled(text)
+
+def ticket_notice_fresh(published,extra,at=None):
+    at=at or now()
+    if not published or published>at+timedelta(minutes=10):return False
+    sale=parse_date(extra.get("ticket_sale_at"))
+    if sale and at<=sale<=at+timedelta(days=60):
+        return published>=at-timedelta(days=60)
+    # Once an explicit sale start has passed, retain details for up to 3 days.
+    if sale:return sale>=at-timedelta(days=3) and published>=at-timedelta(days=60)
+    return published>=at-timedelta(days=7)
+
+def event_cancelled(text):
+    """Conservative explicit cancellation language, not an inferred ticket status."""
+    t=" ".join(words(text))
+    # Do not interpret 'не отменён' as cancellation.
+    t=re.sub(r"\bне\s+(?:отмен[её]н\w*|отменил\w*|перенес[её]н\w*)\b","",t)
+    return bool(re.search(r"\b(?:отменен\w*|отменяется|отменяются|отменил[аи]?\s+(?:концерт\w*|спектакл\w*|выставк\w*|мероприяти\w*)|отмена\s+(?:концерт\w*|спектакл\w*|выставк\w*|мероприяти\w*)|перенесен\w*|перенесли\s+(?:концерт\w*|спектакл\w*|выставк\w*|мероприяти\w*)|не состоится|не состоятся|cancelled|canceled|postponed)\b",t))
+
 def relevant(topic,text,*,moscow=False,primary=False):
     if match(text,POLITICS) or match(text,AD):return False
     if topic in ("afisha","restaurants","city_life"):
         if match(text,OTHER_CITY) and not match(text,Moscow):return False
         if not (moscow or match(text,Moscow)):return False
-    if topic=="afisha":return match(text,EVENT)
+    if topic=="afisha":return match(text,EVENT) and not event_cancelled(text)
     if topic=="restaurants":return match(text,RESTAURANT)
     if topic=="city_life":return match(text,CITY) and not match(text,["дтп","авари*","пожар*","ипотек*","ваканси*"])
     if topic=="ai":return (primary or match(text,AI_TERMS)) and match(text,AI_SIGNAL)
@@ -160,6 +193,9 @@ def sessions_of(item):
 def choose_event_session(item,window="all",at=None):
     """Return copy with earliest valid session for selected period; None for no match."""
     at=at or now();sessions=sessions_of(item)
+    notice=item.get("extra",{}).get("ticket_notice")
+    if window=="sales":return dict(item,start=None,end=None) if notice and ticket_notice_fresh(parse_date(item.get("published")),item["extra"],at) else None
+    if notice:return dict(item,start=None,end=None) if window=="all" and ticket_notice_fresh(parse_date(item.get("published")),item["extra"],at) else None
     if window=="announcements":return dict(item) if not sessions else None
     if not sessions:return dict(item) if window=="all" else None
     lo,hi=calendar_bounds(window,at)
@@ -175,11 +211,12 @@ def choose_event_session(item,window="all",at=None):
     result=dict(item,start=iso(start),end=iso(end))
     # For long-running exhibitions, the displayed group uses first visit day within selected range.
     result["display_day"]=max(start,lo).astimezone(MSK).date().isoformat()
-    result["ongoing"]=start<lo
+    result["ongoing"]=bool(start<=at and end and end>at and not item.get("extra",{}).get("time_unknown"))
     return result
 
 def item_fresh(item,at=None):
     at=at or now();topic=item["topic"]
+    if topic=="afisha" and item.get("extra",{}).get("ticket_notice"):return ticket_notice_fresh(parse_date(item.get("published")),item["extra"],at)
     if topic=="afisha" and sessions_of(item):return choose_event_session(item,"week",at) is not None
     if topic in ("movies","series") and item.get("extra",{}).get("content_kind")=="editorial":
         return editorial_fresh(parse_date(item.get("published")),at)
@@ -187,23 +224,28 @@ def item_fresh(item,at=None):
 
 def tags_for(topic,text):
     if topic=="ai":
-        tests=[("Агенты",["agent*","агент*"]),("Открытые модели",["open weights","open source","открыт*","qwen","llama","deepseek"]),("Корпоративный ИИ",["enterprise","b2b","корпоративн*"]),("GPU и инфраструктура",["gpu","cuda","inference","инференс*"]),("Инструменты",["api","sdk","tool*","инструмент*"]),("Исследования",["research","исследован*","benchmark*","бенчмарк*"]),("Модели",["model*","модел*","gpt*","claude","gemini"])]
+        tests=[("Локальный ИИ",["local","локальн*","ollama","lm studio","gguf","mlx","on device"]),("Агенты",["agent*","агент*"]),("Открытые модели",["open weights","open source","открыт*","qwen","llama","deepseek"]),("Корпоративный ИИ",["enterprise","b2b","корпоративн*","внедрен*","production deployment"]),("GPU и инфраструктура",["gpu","cuda","inference","инференс*","vllm","data center","дата центр","kv cache","tensorrt"]),("Инструменты",["api","sdk","tool*","инструмент*"]),("Исследования",["research","исследован*","benchmark*","бенчмарк*"]),("Модели",["model*","модел*","gpt*","claude","gemini","kimi","qwen","deepseek","llama"])]
     elif topic=="afisha":
-        tests=[("С детьми",["дет*","семейн*","для детей"]),("Выставки",["выстав*","музе*","экспозици*"]),("Музыка",["концерт*","джаз","музык*"]),("Театр",["театр*","спектак*","балет*"]),("Бесплатно",["бесплатн*","свободный вход"])]
+        tests=[("С детьми",["детск*","дети","детей","ребен*","ребят*","семейн*","для детей"]),("Выставки",["выстав*","музе*","экспозици*"]),("Музыка",["концерт*","джаз","музык*"]),("Театр",["театр*","спектак*","балет*"]),("Бесплатно",["бесплатн*","свободный вход"])]
     elif topic=="restaurants":
         tests=[("Новое открытие",["открыл*","новый ресторан","новое место"]),("Бары",["бар","бары","коктейл*"]),("Кофе",["кофейн*","кофе"]),("Меню",["меню","бранч*"]),("Гастрономия",RESTAURANT)]
     elif topic=="city_life":
-        tests=[("Прогулки",["маршрут*","парк*","набережн*"]),("Культура",["музе*","выстав*","пространств*"]),("Для семьи",["дет*","семейн*"])]
+        tests=[("Прогулки",["маршрут*","парк*","набережн*"]),("Культура",["музе*","выстав*","пространств*"]),("Для семьи",["детск*","дети","детей","ребен*","семейн*"])]
     else:return []
-    return [label for label,pat in tests if match(text,pat)][:4]
+    return [label for label,pat in tests if match(text,pat)][:8 if topic=="ai" else 4]
 
 def make_item(topic,source,title,url,*,text="",image="",published=None,start=None,end=None,place="",address="",price="",rating=None,votes=None,genres=None,external_id="",extra=None):
     title=shorten(title,230); url=safe_url(url)
     if not title or not url:return None
     text=plain(text)[:6500]
     tags=tags_for(topic,title+" "+text)
-    if genres:tags=list(dict.fromkeys(tags+genres))[:5]
+    if genres:tags=list(dict.fromkeys(tags+genres))[:8 if topic=="ai" else 5]
     extra=dict(extra or {})
+    if topic=="afisha":
+        ages={int(x) for x in re.findall(r"(?<![\d.])(0|[1-9]|1[0-8])\+(?![\d+])",title+" "+text) if x.isdigit()}
+        if len(ages)==1:
+            age=next(iter(ages));extra["age_rating"]=str(age)+"+"
+            if age<=6 and "С детьми" not in tags:tags=["С детьми"]+tags
     if topic in ("movies","series"):
         extra.setdefault("content_kind","catalog")
         if extra["content_kind"]=="catalog":extra.setdefault("release_date",iso(published))
@@ -236,6 +278,7 @@ def score(item,at=None,preferences=None,quality=None):
     if topic=="afisha":
         imp+=8 if s and item.get("place") else 0
         if item.get("extra",{}).get("ticket_url"):imp+=3
+        if item.get("extra",{}).get("ticket_notice"):imp+=8
         if item.get("extra",{}).get("ticket_status")=="sold_out":imp-=9
     if topic=="restaurants":imp+=8 if "Новое открытие" in item["tags"] else 0
     if topic in ("movies","series") and item.get("rating") is not None:
@@ -245,8 +288,8 @@ def score(item,at=None,preferences=None,quality=None):
         imp=min(25,adjusted*2.7)
     if topic in ("movies","series") and item.get("extra",{}).get("content_kind")=="editorial":
         imp+=8 if item["extra"].get("editorial_kind") in ("recommendation","review") else 5
+    # A successful network request does not verify claims. Keep availability separate.
     reliability=15*item["source_weight"]
-    if quality is not None: reliability=(reliability*0.8+15*quality*0.2)
     completeness=min(10, 2+3*bool(item.get("text"))+2*bool(item.get("image"))+3*bool(item.get("start") or item.get("published")))
     bonus=0
     if preferences:
@@ -258,10 +301,12 @@ def why(item):
     tags=item["tags"]
     reasons=[]
     if item["source_kind"]=="primary":reasons.append("Данные первоисточника")
-    if item["topic"]=="ai" and tags: reasons.append("В тему твоих интересов: "+", ".join(tags[:2]).lower())
+    if item["topic"]=="ai" and tags: reasons.append("Тематика: "+", ".join(tags[:2]).lower())
     elif tags:reasons.append("Тематика: "+", ".join(tags[:2]).lower())
     if item.get("start"):reasons.append("Источник указал дату события")
-    if item.get("extra",{}).get("content_kind")=="editorial":reasons.append("Редакционная или авторская оценка, не рейтинг фильма")
+    if item.get("extra",{}).get("platform_announcement"):reasons.append("Анонс самого сервиса, не независимая оценка")
+    elif item.get("extra",{}).get("content_kind")=="editorial":reasons.append("Редакционная или авторская оценка, не рейтинг фильма")
+    if item.get("extra",{}).get("research_paper"):reasons.append("Исследовательская публикация; выводы требуют проверки")
     if item.get("rating") is not None:reasons.append("Рейтинг "+str(round(item["rating"],1))+"/10")
     if len(item["sources"])>1:reasons.append(f"Найдено в {len(item['sources'])} публикациях")
     return " · ".join(reasons) or "Совпадает с тематикой раздела"
@@ -272,6 +317,7 @@ def next_step(item):
         if "Открытые модели" in tags:return "Проверить лицензию, требования к памяти и независимые бенчмарки."
         if "Агенты" in tags:return "Проверить интеграции, ограничения, устойчивость и практические сценарии."
         return "Сопоставить заявленные возможности с документацией и независимыми тестами."
+    if item["topic"]=="afisha" and item.get("extra",{}).get("ticket_notice"):return "Проверьте время начала продаж и условия на странице организатора."
     if item["topic"]=="afisha" and not item.get("start"):return "Проверить дату и наличие билетов по оригинальной ссылке."
     if item["topic"]=="afisha" and item.get("extra",{}).get("ticket_status")=="sold_out":return "Источник указал, что билеты распроданы. Проверьте другой сеанс."
     if item["topic"]=="afisha":return "Проверьте наличие билетов и условия регистрации заранее."
@@ -281,10 +327,36 @@ def next_step(item):
 def title_tokens(t):
     return {w for w in words(t) if w not in STOP and len(w)>2}
 
-def same_story(a,b):
-    if a["topic"]!=b["topic"]: return False
-    if canonical(a["url"])==canonical(b["url"]):return True
-    x,y=title_tokens(a["title"]),title_tokens(b["title"])
+def venues_compatible(a,b):
+    """Only merge events across different links when venue identity is supported."""
+    p,q=title_tokens(a.get("place","")),title_tokens(b.get("place",""))
+    addr1,addr2=words(a.get("address","")),words(b.get("address",""))
+    if addr1 and addr2 and addr1==addr2:return True
+    # Unqualified generic names are insufficient evidence.
+    generic={"театр","музей","зал","центр","площадка","дворец","москва"}
+    p-=generic;q-=generic
+    if p and q and (p==q or (len(p&q)>=2 and len(p&q)/len(p|q)>=.7)):
+        if addr1 and addr2 and addr1!=addr2:return False
+        return True
+    return False
+
+def same_story(a,b,features=None):
+    if a["topic"]!=b["topic"]:return False
+    # Compute expensive normalized tokens/shingles only once per item per dedupe
+    # pass. Local cache is discarded at the end; no retained global text index.
+    features={} if features is None else features
+    def signature(i):
+        key=id(i)
+        if key not in features:
+            title=title_tokens(i["title"]);raw=words(i.get("text",""))[:160]
+            grams={tuple(raw[j:j+3]) for j in range(len(raw)-2)} if len(raw)>=25 else set()
+            features[key]=(canonical(i["url"]),title,grams)
+        return features[key]
+    au,x,aa=signature(a);bu,y,bb=signature(b)
+    if au==bu:return True
+    if a["topic"]=="afisha":
+        if bool(a.get("extra",{}).get("ticket_notice"))!=bool(b.get("extra",{}).get("ticket_notice")):return False
+        if not venues_compatible(a,b):return False
     if not x or not y:return False
     overlap=len(x&y)/len(x|y)
     if a["topic"] in ("movies","series"):
@@ -292,24 +364,26 @@ def same_story(a,b):
         if k1!=k2:return False
         if k1=="catalog":
             pa,pb=parse_date(a.get("published")),parse_date(b.get("published"))
-            return a["id"]==b["id"] or (x==y and len(x)>=2 and pa and pb and abs((pa-pb).days)<=45)
+            titles_a={tuple(words(a["title"])),tuple(words(a.get("extra",{}).get("original_title","")))}
+            titles_b={tuple(words(b["title"])),tuple(words(b.get("extra",{}).get("original_title","")))}
+            equal=bool((titles_a&titles_b)-{()})
+            return a["id"]==b["id"] or bool(equal and pa and pb and abs((pa-pb).total_seconds())<=7*86400)
 
     if a["topic"]=="afisha":
         sa,sb=parse_date(a.get("start")),parse_date(b.get("start"))
         if sa and sb and abs((sa-sb).total_seconds())>8*3600:return False
     if (x==y and len(x)>=2) or (overlap>=.68 and len(x&y)>=3):return True
     # Near-copy text across different headlines (conservative, non-semantic).
-    ax=words(a.get("text",""))[:160];bx=words(b.get("text",""))[:160]
-    if len(ax)>=25 and len(bx)>=25:
-        aa={tuple(ax[j:j+3]) for j in range(len(ax)-2)};bb={tuple(bx[j:j+3]) for j in range(len(bx)-2)}
-        if len(aa&bb)>=18 and len(aa&bb)/max(1,len(aa|bb))>=.68:return True
+    if aa and bb:
+        overlap_grams=len(aa&bb)
+        if overlap_grams>=18 and overlap_grams/max(1,len(aa|bb))>=.68:return True
     if a["topic"]=="restaurants" and a.get("address") and a["address"].lower()==b.get("address","").lower() and len(x&y)>=2:return True
     return False
 
 def dedupe(items):
-    output=[]
+    output=[];features={}
     for item in sorted(items,key=lambda i:(i.get("score",0),i["source_weight"],len(i.get("text",""))),reverse=True):
-        match_item=next((x for x in output if same_story(x,item)),None)
+        match_item=next((x for x in output if same_story(x,item,features)),None)
         if match_item:
             known={canonical(s["url"]) for s in match_item["sources"]}
             for s in item["sources"]:
@@ -319,8 +393,11 @@ def dedupe(items):
                 if a or b:
                     merged=sorted(set(a+b),key=lambda x:x[0])
                     match_item["extra"]=dict(match_item.get("extra",{}),sessions=[{"start":iso(x),"end":iso(y)} for x,y in merged])
-                for k in ("ticket_url","ticket_status"):
-                    if not match_item["extra"].get(k) and item.get("extra",{}).get(k):match_item["extra"][k]=item["extra"][k]
+                # Ticket URL/status are a pair; never mix different sellers.
+                other=item.get("extra",{})
+                if not match_item["extra"].get("ticket_url") and other.get("ticket_url"):
+                    match_item["extra"]["ticket_url"]=other["ticket_url"]
+                    if other.get("ticket_status"):match_item["extra"]["ticket_status"]=other["ticket_status"]
             continue
         copy=dict(item);copy["sources"]=list(item["sources"]);copy["extra"]=dict(item.get("extra",{}));output.append(copy)
     return output
